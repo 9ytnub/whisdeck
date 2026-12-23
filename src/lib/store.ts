@@ -5,7 +5,7 @@ import { applySetup, toDay, type Contact } from "./deck.ts";
 import { backupParts, revive } from "./files.ts";
 import { merge3, type Synced } from "./merge.ts";
 import { inPhoneApp, saveOnPhone } from "./phone.ts";
-import { reviveSetup, templateFor, type Setup } from "./setup.ts";
+import { SETUP_ID, reviveSetup, templateFor, type Setup } from "./setup.ts";
 
 type Toast = { text: string; undo?: () => void };
 type State = {
@@ -188,7 +188,8 @@ export async function snapshot(): Promise<{ contacts: Contact[]; synced: Map<str
   }
 }
 /** Replaces everything remembered about the server. */
-export const forgetServer = () => write((_people, _audio, synced) => { synced.clear(); });
+/** With sameServer, the later edit of the setup still wins, as it always does after the first meeting. */
+export const forgetServer = (sameServer = false) => write((_people, _audio, synced) => { synced.clear(); if (sameServer) synced.put({ id: SETUP_ID, rev: 0, body: null, at: -1 }); });
 export const forgetMark = (id: string) => write((_people, _audio, synced) => { synced.delete(id); });
 export const keepClip = (id: string, blob: Blob) => write((_people, audio) => { audio.put({ id, blob } satisfies Clip); });
 

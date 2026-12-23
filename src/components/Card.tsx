@@ -211,7 +211,7 @@ function PersonForm({ contacts, contact, nav, onDone }: { contacts: Contact[]; c
     if (!d.name.trim() && numbers.length === 0) { setMissing(true); return; }
     const edits = { name: d.name.trim(), phones: numbers, email: d.email.trim(), company: d.company.trim(), trade: d.trade.trim(), area: d.area.trim(), about: d.about.trim(), roles: d.roles, verticals: d.verticals, tags };
     // Only what was changed here is saved: sync may have brought something new to this card since it was opened.
-    if (opened) update(opened.id, (c) => merge3(opened, { ...opened, ...edits, personal: opened.personal && edits.roles.length === opened.roles.length, updatedAt: Date.now() }, c));
+    if (opened) update(opened.id, (c) => merge3(opened, { ...opened, ...edits, personal: opened.personal && edits.roles.every((r) => opened.roles.includes(r)), updatedAt: Date.now() }, c));
     else void put([{ ...d, ...edits }]);
     say(contact ? "Changes saved." : `${edits.name || numbers[0]} added.`);
     onDone({ ...d, ...edits });

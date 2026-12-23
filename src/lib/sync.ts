@@ -42,12 +42,12 @@ async function pull() {
     const since = (await snapshot()).synced.get(CURSOR)?.rev ?? 0;
     const { rows, cursor, more, latest } = await post(since, []);
     // The server is behind what it once told this device, so its database was put back to an older copy. Start over and compare everything.
-    if (since > latest) { stored(await forgetServer()); continue; }
+    if (since > latest) { stored(await forgetServer(true)); continue; }
     // Read again: the user may have typed something while the server was answering.
     const { contacts, synced } = await snapshot();
     // This device no longer has the setup it agreed on, or an older version filed it as a person. Compare everything afresh.
     const was = synced.get(SETUP_ID);
-    if (was && (was.body || (deckNow().setup?.updatedAt ?? 0) < (was.at ?? 0))) { stored(await forgetServer()); continue; }
+    if (was && (was.body || (deckNow().setup?.updatedAt ?? 0) < (was.at ?? 0))) { stored(await forgetServer(true)); continue; }
     // The setup first: it says how phone numbers are read, and so who is the same person.
     const theirs = receiveSetup(deckNow().setup, synced, rows);
     if (theirs.take) takeSetup(theirs.take);
@@ -127,7 +127,7 @@ export async function syncNow(): Promise<void> {
     await navigator.locks.request("network-deck-sync", async () => {
       for (let round = 0; round < 6 && (await pull(), await push()); round++) {
         // Refused again and again after reading everything: what this device remembers about the server is wrong, so compare everything afresh.
-        if (round === 3) stored(await forgetServer());
+        if (round === 3) stored(await forgetServer(true));
       }
       clips = await sendClips();
     });

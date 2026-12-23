@@ -135,10 +135,14 @@ test("setup: a first meeting takes the server's, then the later edit wins, and i
   assert.deepEqual([a.field(), b.field()], ["B2", "B2"]);
   assert.equal(rev, 3, "nothing is sent back and forth");
 
+  // The server's database went back to an older copy: the mark that forgetServer(true) leaves lets the newer edit win.
+  a.edit("A3", 400); a.synced.clear(); a.synced.set(SETUP_ID, { id: SETUP_ID, rev: 0, body: null, at: -1 }); a.sync();
+  assert.equal(a.field(), "A3"); b.sync(); assert.equal(b.field(), "A3");
+
   const got = receive([], new Map(), [...rows.values()]);
   assert.deepEqual([got.changed, got.gone, got.marks], [[], [], []], "it never becomes a person");
   assert.deepEqual(outgoing([], a.synced), []);
 
   rows.set(SETUP_ID, { id: SETUP_ID, rev: ++rev, body: { groups: "from a newer version" } });
-  a.sync(); assert.deepEqual([a.field(), rev], ["B2", 4], "one that cannot be read is not written over");
+  a.sync(); assert.deepEqual([a.field(), rev], ["A3", 5], "one that cannot be read is not written over");
 });

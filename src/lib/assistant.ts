@@ -39,6 +39,7 @@ export const useChat = (): Chat => useSyncExternalStore((l) => { listeners.add(l
 /** What the API has seen. Only ever added to: Claude's replies are tied to everything before them. A new chat starts a new list. */
 let history: Param[] = [];
 let askedAt = 0;
+let asked: { text: string; news: string[] } = { text: "", news: [] };
 let stopNow: (() => void) | null = null;
 let answer: ((a: { save: boolean; reply?: string }) => void) | null = null;
 let news: string[] = [];
@@ -91,7 +92,7 @@ async function askServer(messages: Param[], onText: (more: string) => void, left
 /* ---------- talking ---------- */
 
 export function newChat() {
-  history = []; news = []; told = ""; askedAt = 0;
+  history = []; news = []; told = ""; askedAt = 0; asked = { text: "", news: [] };
   stopNow?.(); stopNow = null;
   set({ items: [], busy: false });
 }
@@ -101,14 +102,20 @@ export function ask(message: string) {
   if (!text || (chat.busy && !answer)) return;
   if (answer) { answer({ save: false, reply: text }); return; }
   show({ kind: "user", text });
+  begin(text);
+}
+/** The API is sent the whole chat every time, so once somebody in it is marked not relevant, it starts from an empty one. */
+const holdsSetAside = () => { const sent = JSON.stringify(history); return contactsNow().some((c) => c.personal && sent.includes(c.id)); };
+function begin(text: string) {
+  if (holdsSetAside()) { history = []; told = ""; news = ["The earlier part of this chat is gone, because somebody in it was marked not relevant. Look things up again."]; }
   const now = new Date();
   // The date goes with the message. In the instructions it would change them every day and break the chat.
   const context = [`Today is ${now.toLocaleDateString("en", { weekday: "long" })} ${toDay(now)}.`, ...setupNews(), ...news].join(" ");
-  news = []; askedAt = history.length;
+  asked = { text, news }; news = []; askedAt = history.length;
   history.push({ role: "user", content: [{ type: "text", text: context }, { type: "text", text }] });
   void run();
 }
-export function tryAgain() { set({ items: chat.items.slice(0, -1) }); void run(); }
+export function tryAgain() { set({ items: chat.items.slice(0, -1) }); if (holdsSetAside()) begin(asked.text); else void run(); }
 export const stop = () => stopNow?.();
 export const decide = (save: boolean) => answer?.({ save });
 
@@ -130,7 +137,8 @@ async function run() {
       }
       if (left()) return;
       if (message.stop_reason === "refusal") {
-        mine.length = askedAt;
+        // What was cut off here has to be said again with the next question.
+        mine.length = askedAt; told = ""; news = [...asked.news, ...news];
         set({ items: shown });
         return fail("Whis cannot answer that. Try asking in a different way.", false);
       }
@@ -168,15 +176,15 @@ const waitForUser = () => new Promise<{ save: boolean; reply?: string }>((resolv
 /** Lookups run at once. A question waits for its answer. Changes wait for the user's approval, all together. */
 async function runTools(calls: Call[], left: () => boolean): Promise<(Result | { type: "text"; text: string })[]> {
   const results = new Map<string, { content: string; is_error?: boolean }>();
-  let asked = false;
+  let questioned = false;
   for (const call of calls.filter((c) => !isChange(c.name))) {
     const wrong = wrongWith(call);
     if (wrong) results.set(call.id, { content: wrong, is_error: true });
     else if (call.name === "open_screen") results.set(call.id, offerDoor(call.input as Record<string, string | undefined>));
     else if (call.name !== "ask_user") results.set(call.id, { content: JSON.stringify(look(call, contactsNow(), toDay(new Date()))) });
-    else if (asked) results.set(call.id, { content: "Only one question at a time. Ask this one later if it still matters.", is_error: true });
+    else if (questioned) results.set(call.id, { content: "Only one question at a time. Ask this one later if it still matters.", is_error: true });
     else {
-      asked = true;
+      questioned = true;
       const { question, options, several } = call.input as { question: string; options: string[]; several?: boolean }, at = chat.items.length;
       show({ kind: "question", text: question, options, several: several === true, waiting: true });
       stopNow = () => answer?.({ save: false });

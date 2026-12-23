@@ -208,6 +208,9 @@ const sentence = (s: string) => (/[.!?।]\s*$/.test(s) ? s.trim() : `${s.trim()
 export type Outcome = { id: string; ok: boolean; message: string; /** What the user reads before approving. */ line: string; personId?: string };
 
 /** Work out a batch of changes without saving anything: once to show for approval, and again on approval, in case a card changed meanwhile. */
+/** So that one approval stays something a person can read. */
+const MAX_PEOPLE = 50, TOO_MANY = `At most ${MAX_PEOPLE} people can change in one step. Nothing in this call was done. Do it in the next step.`;
+
 export function change(calls: Call[], contacts: Contact[], today: Day): { changed: Contact[]; outcomes: Outcome[]; setup: Setup | null; files: FileKind[] } {
   // Later calls in a batch follow the setup that an earlier one proposes.
   let rules = setup;
@@ -221,6 +224,7 @@ export function change(calls: Call[], contacts: Contact[], today: Day): { change
     if (wrong) return fail(wrong);
     const i = call.input as Record<string, string | undefined>;
     const say = (of: "roles" | "kinds", chosen: string[]) => chosen.map((id) => labelOf(rules[of], id)).join(", ");
+    const tooMany = (ids: (string | undefined)[]) => new Set([...touched, ...ids.filter(Boolean)]).size > MAX_PEOPLE;
     const person = (id: string | undefined) => now.get((id === "new" ? added : id) ?? "");
     const done = (c: Contact, line: string): Outcome => ({ id: call.id, ok: true, message: `Saved. person_id: ${c.id}`, line, personId: c.id });
 
@@ -239,6 +243,7 @@ export function change(calls: Call[], contacts: Contact[], today: Day): { change
       const entries = call.input.people as { person_id: string; roles?: string[]; works_in?: string[]; add_tags?: string[]; remove_tags?: string[]; not_relevant?: boolean }[];
       const missing = entries.filter((e) => !now.has(e.person_id)).map((e) => e.person_id);
       if (!entries.length || missing.length) return fail(missing.length ? `Nobody has these ids: ${missing.join(", ")}. Use find_people. Nothing in this call was done.` : "people is empty.");
+      if (tooMany(entries.map((e) => e.person_id))) return fail(TOO_MANY);
       const lines = entries.map((e) => {
         const c = now.get(e.person_id)!, add = cleanTags(e.add_tags ?? []), off = cleanTags(e.remove_tags ?? []);
         store({ ...c, roles: e.roles?.length ? e.roles : c.roles, verticals: e.works_in?.length ? e.works_in : c.verticals, tags: cleanTags([...c.tags.filter((t) => !off.includes(t)), ...add]), personal: e.not_relevant === true });
@@ -247,6 +252,7 @@ export function change(calls: Call[], contacts: Contact[], today: Day): { change
       return { id: call.id, ok: true, message: `Saved for ${entries.length}.`, line: lines.join("\n") };
     }
 
+    if (tooMany([person(i.person_id)?.id ?? "new", person(i.other_id)?.id])) return fail(TOO_MANY);
     if (call.name === "save_person") {
       const roles = (call.input.roles ?? []) as string[], verticals = (call.input.works_in ?? []) as string[], tags = cleanTags((call.input.add_tags ?? []) as string[]);
       const old = i.person_id ? person(i.person_id) : undefined;

@@ -50,10 +50,10 @@ Each rule is enforced in code, not only asked for in the instructions.
 | --- | --- |
 | Nothing is saved until the owner approves it, and it can be undone | `src/lib/assistant.ts` |
 | Whis cannot delete anyone | There is no tool for it |
-| People marked not relevant are never sent to Claude or to other systems | `visible`, `forCrm` |
+| People marked not relevant are never sent to Claude or to other systems | `visible`, `forCrm`, `holdsSetAside` |
 | Every tool input is checked before it is used | `wrongWith` |
 | A setup cannot drop a role that people still have | `problemWith` |
-| At most 50 people change in one step, and 16 steps answer one question | `src/lib/assistant.ts` |
+| At most 50 people change in one step, and 16 steps answer one question | `src/lib/assistant-tools.ts`, `src/lib/assistant.ts` |
 | A device can ask at most 200 times an hour | `server/api/chat.js` |
 | Other systems can only read, with a token of their own that can be taken back | `server/lib/agents.js` |
 

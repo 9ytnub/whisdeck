@@ -126,3 +126,9 @@ test("whis: pages through people without a role, with hints from their names", (
   assert.deepEqual([page(0).total, page(0).people.length, page(0).showing, page(50).people.length], [60, 50, "1 to 50", 10]);
   assert.deepEqual(page(0).people[0]!.name_hints_at, ["vendor"]);
 });
+
+test("whis: one approval never covers more than 50 people, however the calls are split", () => {
+  const many = Array.from({ length: 60 }, (_, i) => newContact({ id: `u${i}`, name: `P${i}` })), tag = (from: number, to: number) => call("organise_people", { people: many.slice(from, to).map((c) => ({ person_id: c.id, add_tags: ["x"] })) });
+  const { changed, outcomes } = change([tag(0, 40), tag(40, 60), tag(30, 50), call("save_person", { name: "New" }), call("save_person", { person_id: "u1", area: "Baner" })], many, T);
+  assert.deepEqual([changed.length, outcomes.map((o) => o.ok)], [50, [true, false, true, false, true]]);
+});

@@ -117,7 +117,7 @@ Sign in at `/dashboard`. It shows what is still missing.
 
 - He proposes and you decide: nothing is saved until you approve it, and it can be undone.
 - He cannot delete anyone, send messages or place calls. He can write a message for you to copy.
-- People marked **not relevant** are never sent to Claude or to other systems. They leave the lists, the map and the exports, and wait in a "Not relevant" list under People, where you can bring them back or delete them for good. Prefer it to Delete for contacts that are also in your phone book: importing a phone book file again adds deleted people back.
+- People marked **not relevant** are never sent to Claude or to other systems. If Whis has already read about someone when you mark them, your next question leaves that part of the chat out. They leave the lists, the map and the exports, and wait in a "Not relevant" list under People, where you can bring them back or delete them for good. Prefer it to Delete for contacts that are also in your phone book: importing a phone book file again adds deleted people back.
 - The question and the cards it needs go through your server to Anthropic. The model in use, `claude-opus-5-6`, requires Anthropic to keep requests for 30 days. Your server does not store chats. They end when the page is closed.
 
 [All the guardrails, and where they are in the code](docs/architecture.md#guardrails).
