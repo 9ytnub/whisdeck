@@ -4,11 +4,11 @@ import { PAGE, THEME_SCRIPT } from "../lib/theme.ts";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Network Deck",
-  description: "Your property contacts, on your own device.",
+  title: "Whisdeck",
+  description: "The people you know, kept by your butler.",
   manifest: "/manifest.webmanifest",
   icons: { icon: "/icon.svg", apple: "/icon-192.png" },
-  appleWebApp: { capable: true, title: "Network Deck", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "Whisdeck", statusBarStyle: "default" },
   formatDetection: { telephone: false },
 };
 

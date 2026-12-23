@@ -9,6 +9,8 @@ export type Setup = { id: "@setup"; field: string; about: string; groups: Group[
 
 /** The name the setup syncs under. No person may have it. */
 export const SETUP_ID = "@setup";
+/** Few enough to stay clear on the map and in the lists. */
+export const LIMITS = { groups: [2, 4], rolesPerGroup: 4, kinds: 10, label: 30, words: 12 } as const;
 
 /* ---------- starting points ---------- */
 
@@ -124,4 +126,31 @@ export function setupProblem(s: Setup): string | null {
   if (s.field.length > 80) return "Describe the line of work in 80 letters or fewer.";
   if (s.about.length > 1000) return "Keep what the deck is for to 1000 letters or fewer.";
   return null;
+}
+
+/** What Whis or the setup form sends. An id is given only to keep or rename something that is already there. */
+type Named = { id?: string; label: string; words?: string[] };
+export type SetupDraft = { field: string; about: string; groups: { id?: string; label: string; roles: Named[] }[]; kinds: Named[]; quiet_after_days: number; region: string };
+
+/** Turns a draft into a setup. What keeps its id or its name stays the same thing on every card. Check the result with setupProblem. */
+export function buildSetup(d: SetupDraft, old: Setup): Setup {
+  const namer = (was: readonly Named[], given: readonly Named[]) => {
+    const known = (id?: string) => was.find((w) => w.id === id)?.id, taken = new Set<string>(), claimed = new Set(given.flatMap((g) => known(g.id) ?? []));
+    return (x: Named) => {
+      const first = known(x.id) ?? was.find((w) => !claimed.has(w.id!) && w.label.toLowerCase() === x.label.trim().toLowerCase())?.id ?? slug(x.label);
+      let id = first;
+      for (let n = 2; taken.has(id) || (id !== known(x.id) && claimed.has(id)); n++) id = `${first}-${n}`;
+      taken.add(id);
+      return id;
+    };
+  };
+  const words = (x: Named, id: string, was: readonly Named[]) => { const w = (x.words ?? was.find((o) => o.id === id)?.words ?? []).map((s) => s.trim()).filter(Boolean); return w.length ? { words: w } : {}; };
+  const group = namer(old.groups, d.groups), role = namer(old.roles, d.groups.flatMap((g) => g.roles)), kind = namer(old.kinds, d.kinds);
+  const groups = d.groups.map((g) => ({ id: group(g), label: g.label.trim() }));
+  return {
+    id: SETUP_ID, field: d.field.trim(), about: d.about.trim(), groups,
+    roles: d.groups.flatMap((g, i) => g.roles.map((r) => { const id = role(r); return { id, label: r.label.trim(), group: groups[i]!.id, ...words(r, id, old.roles) }; })),
+    kinds: d.kinds.map((k) => { const id = kind(k); return { id, label: k.label.trim(), ...words(k, id, old.kinds) }; }),
+    quietAfter: d.quiet_after_days, region: d.region.trim().toUpperCase(), updatedAt: old.updatedAt,
+  };
 }
