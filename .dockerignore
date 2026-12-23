@@ -13,4 +13,5 @@
 !pnpm-workspace.yaml
 !next.config.ts
 !tsconfig.json
-server/lib/assistant.js
+server/lib/deck
+server/lib/version.js

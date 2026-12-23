@@ -11,7 +11,8 @@ network-deck-*.json
 network-deck-*.csv
 server/node_modules
 server/public
-server/lib/assistant.js
+server/lib/deck/
+server/lib/version.js
 server/.vercel
 .env*
 android/build

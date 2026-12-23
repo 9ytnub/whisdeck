@@ -15,6 +15,7 @@ const make = () => (made ??= pool.query(`
   create index if not exists people_rev on people (rev);
   create sequence if not exists people_rev_seq;
   create table if not exists devices (id uuid primary key default gen_random_uuid(), name text not null, token text not null unique, made timestamptz not null default now(), seen timestamptz);
+  create table if not exists agents (id uuid primary key default gen_random_uuid(), name text not null, token text not null unique, made timestamptz not null default now(), seen timestamptz);
   create table if not exists pairings (code text primary key, until timestamptz not null);
   create table if not exists settings (key text primary key, value text not null);
   create table if not exists tries (who text not null, at timestamptz not null default now());

@@ -1,4 +1,4 @@
-// Who may do what. Devices hold a random token each. The owner signs in to the dashboard with OWNER_PASSWORD.
+// Who may do what. Devices and agents hold a random token each. The owner signs in to the dashboard with OWNER_PASSWORD.
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { Refused } from "./api.js";
 import { query, setting } from "./db.js";
@@ -9,16 +9,17 @@ const same = (a, b) => timingSafeEqual(Buffer.from(hash(a)), Buffer.from(hash(b)
 
 /* ---------- devices ---------- */
 
-/** The device that sent this, or a refusal. Notes when it was last here, at most once a minute. */
-export async function device(request) {
+/** Whose token in this table came with the request, or a refusal. Notes when they were last here, at most once a minute. */
+export async function holder(table, request) {
   const token = (request.headers.get("authorization") ?? "").replace(/^Bearer /, "");
   const { rows: [found] } = token ? await query(`
-    with d as (select id, seen from devices where token = $1),
-    note as (update devices set seen = now() where id = (select id from d where seen is null or seen < now() - interval '1 minute'))
+    with d as (select id, seen from ${table} where token = $1),
+    note as (update ${table} set seen = now() where id = (select id from d where seen is null or seen < now() - interval '1 minute'))
     select id from d`, [hash(token)]) : { rows: [] };
   if (!found) throw new Refused(401, "not connected");
   return found.id;
 }
+export const device = (request) => holder("devices", request);
 
 /* ---------- limits ---------- */
 

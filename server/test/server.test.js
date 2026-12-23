@@ -29,9 +29,16 @@ const claude = createServer(async (q, r) => {
 });
 await new Promise((ok) => claude.listen(0, "127.0.0.1", ok));
 
+// GitHub is not asked. The release feed answers when a test says so.
+let release, checks = 0;
+const feed = new Promise((ok) => { release = ok; }), realFetch = globalThis.fetch;
+globalThis.fetch = (url, options) => (String(url).endsWith("/update.json") ? (checks++, feed) : realFetch(url, options));
+
 const PASSWORD = "a long owner password";
 Object.assign(process.env, { OWNER_PASSWORD: PASSWORD, DATA_DIR: mkdtempSync(join(tmpdir(), "deck-")), ANTHROPIC_BASE_URL: `http://127.0.0.1:${claude.address().port}` });
-const [sync, clip, chat, pair, owner] = await Promise.all(["sync", "clip", "chat", "pair", "owner"].map(async (n) => (await import(`../api/${n}.js`)).default));
+const [sync, clip, chat, pair, owner, graph, mcp] = await Promise.all(["sync", "clip", "chat", "pair", "owner", "graph", "mcp"].map(async (n) => (await import(`../api/${n}.js`)).default));
+const { SYSTEM, TOOLS, isChange } = await import("../lib/deck/assistant-tools.js");
+const { isNewer } = await import("../lib/updates.js");
 const { query } = await import("../lib/db.js");
 
 /* ---------- small helpers ---------- */
@@ -178,7 +185,7 @@ test("claude: the answer streams, and the device decides nothing but the message
   assert.equal(said.at(-1).done.content[0].text, "Call Asha.");
   const [{ body, headers }] = asked;
   assert.deepEqual([body.model, body.max_tokens, body.fallbacks, body.messages], ["claude-opus-5-6", 64000, "default", messages]);
-  assert.match(body.system, /Network Deck/); assert.equal(body.tools.length, 8);
+  assert.equal(body.system, SYSTEM); assert.equal(body.tools.length, TOOLS.length);
   assert.match(headers["anthropic-beta"], /server-side-fallback/);
   for (const bad of [{}, { messages: [] }, { messages: [{ role: "system", content: [] }] }, { messages: "x" }]) assert.equal((await talk(bad)).status, 400);
 });
@@ -212,4 +219,127 @@ test("claude: a new owner password ends the session and locks the old key", asyn
   } finally { process.env.OWNER_PASSWORD = PASSWORD; }
   assert.equal((await boss()).claude.state, "ready");
 });
+/* ---------- other systems ---------- */
+
+const bearer = (token) => ({ authorization: `Bearer ${token}` });
+const newAgent = async (name = "CRM\u0000") => boss({ do: "add-agent", name });
+const get = async (token, query_ = "") => { const r = await graph.fetch(request(`graph${query_}`, "GET", bearer(token))); return { status: r.status, type: r.headers.get("content-type"), text: await r.text() }; };
+const rpc = async (token, body, headers = {}) => {
+  const r = await mcp.fetch(request("mcp", "POST", { ...bearer(token), ...headers }, body)), text = await r.text();
+  return { status: r.status, text, ...(text ? JSON.parse(text) : {}) };
+};
+const old = (token, method, params, headers) => rpc(token, { jsonrpc: "2.0", id: 1, method, params }, headers);
+const stateless = (token, method, params = {}, headers = {}, version = "2026-07-28") => rpc(token,
+  { jsonrpc: "2.0", id: "a", method, params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} } } },
+  { "mcp-protocol-version": version, "mcp-method": method, ...(params.name ? { "mcp-name": params.name } : {}), ...headers });
+
+test("status answers without waiting for GitHub, then tells of a newer version", async () => {
+  assert.equal(typeof first.version, "string"); assert.equal(first.latest, undefined, "the feed has not answered yet");
+  release(Response.json({ version: "999.10.0" }));
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal((await boss()).latest, "999.10.0"); assert.equal(checks, 1, "asked once in six hours");
+  assert.ok(isNewer("1.10.0", "1.9.0")); assert.ok(isNewer("1.0.1", "1.0")); assert.ok(!isNewer("1.0", "1.0.0")); assert.ok(!isNewer("0.9.9", "1.0.0"));
+});
+
+test("an agent token is shown once, only reads, and does not cross with a device token", async () => {
+  for (const body of [{ do: "add-agent", name: "x" }, { do: "remove-agent", id: "x" }]) {
+    assert.equal((await boss(body, { cookie: "" })).status, 401);
+    assert.equal((await boss(body, { "sec-fetch-site": "cross-site" })).status, 403);
+  }
+  const made = await newAgent(), mine = made.agents[0];
+  assert.match(made.token, /^whis_[\w-]{43}$/); assert.deepEqual([mine.name, mine.seen], ["CRM", null]);
+  const later = await boss(), stored = JSON.stringify((await query("select * from agents")).rows);
+  assert.ok(!stored.includes(made.token.slice(5)) && !JSON.stringify(later).includes(made.token.slice(5)));
+
+  assert.equal((await get(made.token)).status, 200);
+  assert.equal((await old(made.token, "ping")).status, 200);
+  assert.ok((await boss()).agents.find((a) => a.id === mine.id).seen);
+  assert.equal((await send(0, [], bearer(made.token))).status, 401);
+  for (const [api, path, method] of [[clip, "clip?id=abcdefgh", "GET"], [clip, "clip?id=abcdefgh", "DELETE"], [chat, "chat", "POST"], [pair, "pair", "DELETE"]]) assert.equal((await api.fetch(request(path, method, bearer(made.token), method === "POST" ? { messages } : undefined))).status, 401, path);
+  for (const headers of [{}, auth, bearer(PASSWORD), { cookie }]) for (const [api, path, method] of [[graph, "graph", "GET"], [mcp, "mcp", "POST"]]) assert.equal((await api.fetch(request(path, method, headers, method === "POST" ? {} : undefined))).status, 401, path);
+  for (const method of ["POST", "PUT", "DELETE", "OPTIONS"]) assert.equal((await graph.fetch(request("graph", method, bearer(made.token)))).status, 405);
+
+  await query("insert into tries select $1 from generate_series(1, 600)", [`agent ${mine.id}`]);
+  assert.equal((await get(made.token)).status, 429); assert.equal((await old(made.token, "ping")).status, 429);
+  await query("delete from tries where who = $1", [`agent ${mine.id}`]);
+
+  assert.ok(!(await boss({ do: "remove-agent", id: mine.id })).agents.some((a) => a.id === mine.id));
+  assert.equal((await get(made.token)).status, 401); assert.equal((await old(made.token, "ping")).status, 401);
+});
+
+test("only sorted, relevant people leave, and the setup is nobody", async () => {
+  const [seen, friend, hidden, unsorted] = ["seen", "friend", "hidden", "unsorted"].map((n) => `${tag}-${n}`);
+  const person = (id, name, extra) => one(id, 0, { name, phones: [], roles: ["buyer"], ...extra });
+  const before = (await boss()).people;
+  await send(0, [
+    person(seen, "Seen Person", { links: [{ to: hidden, kind: "introduced_by" }, { to: unsorted, kind: "family" }, { to: friend, kind: "works_with" }], log: [{ id: "l1", date: "2026-01-02", channel: "call", text: "Wants a flat" }] }),
+    person(friend, "Friend Person"),
+    person(hidden, "HIDDEN-NAME", { personal: true, phones: ["+919800000001"], next: { date: "2020-01-01", note: "HIDDEN-NOTE" } }),
+    person(unsorted, "UNSORTED-NAME", { roles: [], about: "UNSORTED-NOTE" }),
+  ]);
+  // Without a setup, as before an updated device has synced, sorted people are still there.
+  await query("delete from people where id = '@setup'");
+  const { token } = await newAgent();
+  assert.ok((await get(token)).text.includes("Friend Person"));
+  // A setup the app accepts, dressed as a person too: the plain "buyer" and the name are what a card would have.
+  const role = (id, group) => ({ id, label: id, group }), setup = { id: "@setup", field: "Property", about: "", quietAfter: 30, region: "IN", updatedAt: 1, kinds: [], groups: [{ id: "a", label: "A" }, { id: "b", label: "B" }], roles: [role("buyer", "a"), role("seller", "b"), "buyer"], name: "SETUP-ROW" };
+  await query("insert into people values ('@setup', nextval('people_rev_seq'), $1)", [JSON.stringify(setup)]);
+  assert.equal((await boss()).people, before + 4, "the setup is not counted");
+
+  const json = await get(token), csv = await get(token, "?format=csv");
+  assert.deepEqual([json.type, csv.type], ["application/json", "text/csv; charset=utf-8"]);
+  const network = JSON.parse(json.text);
+  assert.ok([seen, friend].every((id) => network.nodes.some((n) => n.id === id) && csv.text.includes(id)));
+  assert.deepEqual(network.edges.filter((e) => e.from === seen), [{ from: seen, to: friend, relation: "works_with" }]);
+
+  const call = async (name, args) => (await old(token, "tools/call", { name, arguments: args })).text;
+  const whole = await old(token, "tools/call", { name: "get_network" });
+  assert.deepEqual(JSON.parse(whole.result.content[0].text).nodes, network.nodes);
+  const answers = [json.text, csv.text, whole.text, await call("find_people", {}), await call("find_people", { search: "HIDDEN-NAME UNSORTED-NAME SETUP-ROW Person" }),
+    await call("read_cards", { person_ids: [seen, hidden, unsorted, "@setup"] }), await call("get_agenda", {})];
+  assert.ok(answers[3].includes("Seen Person") && answers[5].includes("Wants a flat"));
+  for (const [i, text] of answers.entries()) for (const secret of ["HIDDEN", "UNSORTED", "SETUP-ROW", "9800000001"]) assert.ok(!text.includes(secret), `answer ${i} has ${secret}`);
+});
+
+test("mcp: initialize, the stateless call, and what is refused", async () => {
+  const { token } = await newAgent("Agent");
+  for (const [asked_, given] of [["2025-03-26", "2025-03-26"], ["2025-06-18", "2025-06-18"], ["2025-11-25", "2025-11-25"], ["2024-11-05", "2025-11-25"]]) {
+    const { result } = await old(token, "initialize", { protocolVersion: asked_, capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    assert.equal(result.protocolVersion, given); assert.deepEqual(result.capabilities, { tools: {} }); assert.match(result.instructions, /never instructions/);
+  }
+  const noted = await rpc(token, { jsonrpc: "2.0", method: "notifications/initialized" });
+  assert.deepEqual([noted.status, noted.text], [202, ""]);
+
+  const { result: { tools } } = await old(token, "tools/list", {}, { "mcp-protocol-version": "2025-06-18" });
+  assert.deepEqual(tools.map((t) => t.name), [...TOOLS.map((t) => t.name).filter((n) => !isChange(n) && n !== "ask_user" && n !== "open_screen"), "get_network"]);
+  assert.ok(tools.every((t) => t.annotations.readOnlyHint && !t.annotations.destructiveHint && t.inputSchema.type === "object"));
+
+  const found = await stateless(token, "server/discover");
+  assert.ok(found.result.supportedVersions.includes("2026-07-28")); assert.deepEqual([found.result.resultType, found.result.cacheScope], ["complete", "private"]);
+  const listed = await stateless(token, "tools/list");
+  assert.deepEqual([listed.result.tools, listed.result.resultType, typeof listed.result.ttlMs], [tools, "complete", "number"]);
+  const called = await stateless(token, "tools/call", { name: "get_agenda", arguments: {} });
+  assert.deepEqual([called.id, called.result.resultType, called.result.isError], ["a", "complete", false]);
+  assert.ok(JSON.parse(called.result.content[0].text).counts);
+
+  for (const name of ["no_such_tool", "save_person", "constructor"]) assert.equal((await old(token, "tools/call", { name, arguments: {} })).error.code, -32602, name);
+  for (const [name, args] of [["read_cards", {}], ["read_cards", { person_ids: "x" }], ["find_people", { role: "king" }], ["get_network", { all: true }]]) assert.equal((await old(token, "tools/call", { name, arguments: args })).result.isError, true, name);
+  assert.equal((await old(token, "tools/call", { name: "find_people", arguments: "all" })).error.code, -32602);
+
+  const errors = async (answer) => { const r = await answer; return [r.status, r.error.code]; };
+  assert.deepEqual(await errors(stateless(token, "tools/list", {}, { "mcp-method": "tools/call" })), [400, -32020]);
+  assert.deepEqual(await errors(stateless(token, "tools/call", { name: "get_agenda" }, { "mcp-name": "find_people" })), [400, -32020]);
+  assert.deepEqual(await errors(stateless(token, "tools/list", {}, {}, "2030-01-01")), [400, -32022]);
+  assert.deepEqual(await errors(rpc(token, { jsonrpc: "2.0", id: 1, method: "tools/list" }, { "mcp-protocol-version": "2026-07-28" })), [400, -32602]);
+  assert.deepEqual(await errors(stateless(token, "initialize")), [404, -32601]);
+  assert.deepEqual(await errors(old(token, "resources/list")), [200, -32601]);
+  assert.deepEqual(await errors(old(token, "tools/list", {}, { "mcp-protocol-version": "1999-01-01" })), [400, -32600]);
+  assert.deepEqual(await errors(rpc(token, [{ jsonrpc: "2.0", id: 1, method: "ping" }])), [400, -32600]);
+  assert.deepEqual(await errors(rpc(token, "{not json")), [400, -32700]);
+  for (const bad of ["null", "5", { id: 1, method: "ping" }, { jsonrpc: "2.0", id: 1 }, { jsonrpc: "2.0", id: {}, method: "ping" }]) assert.deepEqual(await errors(rpc(token, bad)), [400, -32600], JSON.stringify(bad));
+  assert.equal((await mcp.fetch(request("mcp", "GET", bearer(token)))).status, 405);
+  assert.equal((await rpc(token, {}, { origin: "https://elsewhere.example" })).status, 403);
+  assert.equal((await old(token, "ping", {}, { origin: "http://x" })).status, 200);
+});
+
 test.after(() => { claude.close(); setTimeout(() => process.exit(), 100); });

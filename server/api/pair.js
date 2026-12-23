@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { Refused, api, json, reply } from "../lib/api.js";
+import { Refused, api, json, nameFrom, reply } from "../lib/api.js";
 import { countTry, device, hash, visitor } from "../lib/auth.js";
 import { query, setting } from "../lib/db.js";
 
@@ -12,7 +12,7 @@ export default api({
     if (!rowCount) throw new Refused(403, "wrong code");
     await clear();
     const token = randomBytes(32).toString("base64url");
-    await query("insert into devices (name, token, seen) values ($1, $2, now())", [String(name ?? "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) || "Device", hash(token)]);
+    await query("insert into devices (name, token, seen) values ($1, $2, now())", [nameFrom(name, "Device"), hash(token)]);
     return reply({ token, server: await setting("server-id") });
   },
 
