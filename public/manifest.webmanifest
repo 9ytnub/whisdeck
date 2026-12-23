@@ -1,7 +1,7 @@
 {
-  "name": "Network Deck",
-  "short_name": "Network Deck",
-  "description": "Your property contacts, on your own device.",
+  "name": "Whisdeck",
+  "short_name": "Whisdeck",
+  "description": "The people you know, kept by your butler.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -10,9 +10,11 @@ umask 077
 {
   echo "OWNER_PASSWORD=$(random)"
   echo "DB_PASSWORD=$(random)"
-  [ -z "$domain" ] || printf 'DOMAIN=%s\nCOMPOSE_PROFILES=https\n' "$domain"
+  [ -z "$domain" ] || printf 'DOMAIN=%s\n' "$domain"
+  echo "COMPOSE_PROFILES=updates${domain:+,https}"
 } > .env
 echo "Made .env. It holds your owner password (OWNER_PASSWORD), which opens the dashboard. Keep a copy somewhere safe."
-echo "Now run:  docker compose up -d --build"
+echo "The server updates itself every hour, using the Docker socket. To turn that off, take \"updates\" out of COMPOSE_PROFILES in .env."
+echo "Now run:  docker compose up -d"
 if [ -n "$domain" ]; then echo "Then open https://$domain/dashboard"
 else echo "Then run  tailscale serve --bg 8080  and open the address it shows, followed by /dashboard"; fi

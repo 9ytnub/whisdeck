@@ -1,6 +1,9 @@
-# Your own Network Deck server. Run ./setup.sh first: it writes .env with random passwords.
+# Your own Whisdeck server. Run ./setup.sh first: it writes .env with random passwords.
+name: whisdeck
 services:
   app:
+    # The published image. "docker compose up -d --build" makes it from the files here instead.
+    image: ghcr.io/9ytnub/whisdeck:latest
     build: .
     init: true
     restart: unless-stopped
@@ -21,6 +24,26 @@ services:
     environment: { POSTGRES_USER: deck, POSTGRES_DB: deck, POSTGRES_PASSWORD: "${DB_PASSWORD}" }
     volumes: [database:/var/lib/postgresql]
     healthcheck: { test: ["CMD", "pg_isready", "-U", "deck"], interval: 5s, timeout: 3s, retries: 20 }
+
+  # Once an hour, takes the newest released image and restarts the app on it. Nothing else is touched.
+  # Know this: the Docker socket gives this container full control over Docker on this machine, which amounts to root.
+  # To turn it off, take "updates" out of COMPOSE_PROFILES in .env, then run: docker compose rm -sf updates
+  # Turn it off too if you build your own changes, or the next release replaces them.
+  updates:
+    image: docker:cli
+    profiles: [updates]
+    init: true
+    restart: unless-stopped
+    working_dir: /deck
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock", ".:/deck:ro"]
+    command:
+      - sh
+      - -c
+      - |
+        while sleep 3600; do
+          docker compose pull -q app && docker compose up -d --no-deps --no-build app &&
+            docker image prune -f --filter label=org.opencontainers.image.title=whisdeck
+        done
 
   # Started only when setup.sh was given a domain. Gets and renews the https certificate by itself.
   https:
