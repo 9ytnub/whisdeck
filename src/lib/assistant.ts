@@ -1,12 +1,14 @@
 "use client";
-// The conversation with Claude, who answers through the user's own server (server/api/chat.js). The server holds the key, the instructions and
+// The conversation with Whis, who is Claude answering through the user's own server (server/api/chat.js). The server holds the key, the instructions and
 // the tools. Lookups and changes run here, on the deck of this device. The chat lives in memory and ends with the tab: the deck is the lasting record.
 import type Anthropic from "@anthropic-ai/sdk";
 import { useSyncExternalStore } from "react";
-import { change, isChange, look, wrongWith, type Call } from "./assistant-tools.ts";
-import { toDay } from "./deck.ts";
+import { change, isChange, look, sayOf, wrongWith, type Call } from "./assistant-tools.ts";
+import { setup, toDay } from "./deck.ts";
+import { exportAs } from "./export.ts";
+import type { View } from "./nav.ts";
 import { NotConnected, call } from "./server.ts";
-import { contactsNow, put } from "./store.ts";
+import { contactsNow, deckNow, put, saveSetup } from "./store.ts";
 import { claudeIs, lostServer } from "./sync.ts";
 
 type Param = Anthropic.Beta.Messages.BetaMessageParam;
@@ -14,9 +16,13 @@ type Block = Anthropic.Beta.Messages.BetaContentBlock;
 type Result = Anthropic.Beta.Messages.BetaToolResultBlockParam;
 type Answer = Pick<Anthropic.Beta.Messages.BetaMessage, "stop_reason" | "content">;
 
+/** A part of the app that Whis offers to open. */
+export type Door = { label: string; view: View; id?: string; filter: { q: string; side: string; role: string; vertical: string; tag: string } };
 export type Item =
   | { kind: "user" | "claude"; text: string }
   | { kind: "problem"; text: string; retry: boolean }
+  | { kind: "question"; text: string; options: string[]; several: boolean; waiting: boolean }
+  | { kind: "door"; door: Door }
   | { kind: "changes"; lines: string[]; state: "waiting" | "saved" | "declined" | "undone"; undo?: () => string | null };
 type Chat = { busy: boolean; items: Item[] };
 
@@ -36,6 +42,14 @@ let askedAt = 0;
 let stopNow: (() => void) | null = null;
 let answer: ((a: { save: boolean; reply?: string }) => void) | null = null;
 let news: string[] = [];
+/** The setup as Whis last heard it. Said again only when it has changed, for example in Settings. */
+let told = "";
+const setupNews = (): string[] => {
+  const now = deckNow().setup ? `The deck's setup: ${sayOf(setup)}` : `The deck is not set up yet. It holds ${contactsNow().filter((c) => !c.personal).length} people.`;
+  if (now === told) return [];
+  told = now;
+  return [now];
+};
 
 /* ---------- the server ---------- */
 
@@ -77,7 +91,7 @@ async function askServer(messages: Param[], onText: (more: string) => void, left
 /* ---------- talking ---------- */
 
 export function newChat() {
-  history = []; news = []; askedAt = 0;
+  history = []; news = []; told = ""; askedAt = 0;
   stopNow?.(); stopNow = null;
   set({ items: [], busy: false });
 }
@@ -89,7 +103,7 @@ export function ask(message: string) {
   show({ kind: "user", text });
   const now = new Date();
   // The date goes with the message. In the instructions it would change them every day and break the chat.
-  const context = [`Today is ${now.toLocaleDateString("en-IN", { weekday: "long" })} ${toDay(now)}.`, ...news].join(" ");
+  const context = [`Today is ${now.toLocaleDateString("en", { weekday: "long" })} ${toDay(now)}.`, ...setupNews(), ...news].join(" ");
   news = []; askedAt = history.length;
   history.push({ role: "user", content: [{ type: "text", text: context }, { type: "text", text }] });
   void run();
@@ -118,7 +132,7 @@ async function run() {
       if (message.stop_reason === "refusal") {
         mine.length = askedAt;
         set({ items: shown });
-        return fail("Claude declined to answer that. Try asking in a different way.", false);
+        return fail("Whis cannot answer that. Try asking in a different way.", false);
       }
       if (message.stop_reason !== "end_turn" && message.stop_reason !== "tool_use") {
         set({ items: shown });
@@ -137,7 +151,7 @@ async function run() {
     if (e instanceof NotConnected) { lostServer(); return fail("Your server no longer accepts this device. Connect it again in Settings.", false); }
     if (e instanceof Problem) return fail(e.message, e.retry);
     console.error("Claude could not answer", e);
-    fail(e instanceof CutOff ? "The connection to your server keeps breaking. Check your internet, then try again." : "Something went wrong while Claude was answering. Try again.");
+    fail(e instanceof CutOff ? "The connection to your server keeps breaking. Check your internet, then try again." : "Something went wrong while Whis was answering. Try again.");
   } finally {
     if (!left()) { stopNow = null; set({ busy: false }); }
   }
@@ -149,12 +163,29 @@ function afterFallback(content: Block[]): Block[] {
   return content.filter((b, i) => i >= at || b.type === "text" || b.type === "fallback");
 }
 
-/** Lookups run at once. Changes wait for the user, all together. */
+const waitForUser = () => new Promise<{ save: boolean; reply?: string }>((resolve) => { answer = resolve; }).finally(() => { answer = null; });
+
+/** Lookups run at once. A question waits for its answer. Changes wait for the user's approval, all together. */
 async function runTools(calls: Call[], left: () => boolean): Promise<(Result | { type: "text"; text: string })[]> {
   const results = new Map<string, { content: string; is_error?: boolean }>();
+  let asked = false;
   for (const call of calls.filter((c) => !isChange(c.name))) {
     const wrong = wrongWith(call);
-    results.set(call.id, wrong ? { content: wrong, is_error: true } : { content: JSON.stringify(look(call, contactsNow(), toDay(new Date()))) });
+    if (wrong) results.set(call.id, { content: wrong, is_error: true });
+    else if (call.name === "open_screen") results.set(call.id, offerDoor(call.input as Record<string, string | undefined>));
+    else if (call.name !== "ask_user") results.set(call.id, { content: JSON.stringify(look(call, contactsNow(), toDay(new Date()))) });
+    else if (asked) results.set(call.id, { content: "Only one question at a time. Ask this one later if it still matters.", is_error: true });
+    else {
+      asked = true;
+      const { question, options, several } = call.input as { question: string; options: string[]; several?: boolean }, at = chat.items.length;
+      show({ kind: "question", text: question, options, several: several === true, waiting: true });
+      stopNow = () => answer?.({ save: false });
+      const { reply } = await waitForUser();
+      if (left()) return [];
+      set({ items: chat.items.map((item, i) => (i === at && item.kind === "question" ? { ...item, waiting: false } : item)) });
+      if (reply) show({ kind: "user", text: reply });
+      results.set(call.id, { content: reply ? `The user answered: ${reply}` : "The user did not answer. Do not ask again; go on without it, or wait for them." });
+    }
   }
   const plan = change(calls.filter((c) => isChange(c.name)), contactsNow(), toDay(new Date())).outcomes;
   for (const o of plan) results.set(o.id, { content: o.message, is_error: true });
@@ -165,15 +196,14 @@ async function runTools(calls: Call[], left: () => boolean): Promise<(Result | {
     const mark = (patch: Partial<Extract<Item, { kind: "changes" }>>) => set({ items: chat.items.map((item, i) => (i === at && item.kind === "changes" ? { ...item, ...patch } : item)) });
     show({ kind: "changes", lines: good.map((o) => o.line), state: "waiting" });
     stopNow = () => answer?.({ save: false });
-    const said = await new Promise<{ save: boolean; reply?: string }>((resolve) => { answer = resolve; });
-    answer = null;
+    const said = await waitForUser();
     if (left()) return [];
     reply = said.reply;
     if (said.save) {
       const wanted = new Set(good.map((o) => o.id));
       const { outcomes, undo } = save(calls.filter((c) => wanted.has(c.id)));
       for (const o of outcomes) results.set(o.id, { content: o.message, is_error: !o.ok });
-      mark({ state: outcomes.some((o) => o.ok) ? "saved" : "declined", lines: outcomes.filter((o) => o.ok).map((o) => o.line), undo: () => { const why = undo(); if (!why) { mark({ state: "undone" }); news.push("The user has undone the changes saved earlier in this chat; read a card again before relying on it."); } return why; } });
+      mark({ state: outcomes.some((o) => o.ok) ? "saved" : "declined", lines: outcomes.filter((o) => o.ok).map((o) => o.line), ...(undo ? { undo: () => { const why = undo(); if (!why) { mark({ state: "undone" }); news.push("The user has undone the changes saved earlier in this chat; read a card again before relying on it."); } return why; } } : {}) });
     } else {
       mark({ state: "declined" });
       for (const o of good) results.set(o.id, { content: "The user did not approve this. Nothing was saved.", is_error: true });
@@ -183,16 +213,27 @@ async function runTools(calls: Call[], left: () => boolean): Promise<(Result | {
   return [...calls.map((c): Result => ({ type: "tool_result", tool_use_id: c.id, ...results.get(c.id)! })), ...(reply ? [{ type: "text" as const, text: reply }] : [])];
 }
 
+/** A button instead of a jump: the user decides when to leave the chat. */
+function offerDoor(i: Record<string, string | undefined>): { content: string; is_error?: boolean } {
+  if (i.screen === "card" && !contactsNow().some((c) => c.id === i.person_id && !c.personal)) return { content: "Nobody has this id. Use find_people.", is_error: true };
+  show({ kind: "door", door: { label: i.label!, view: i.screen === "card" ? "ask" : (i.screen as View), ...(i.screen === "card" ? { id: i.person_id! } : {}), filter: { q: i.search ?? "", side: i.group ?? "all", role: i.role ?? "all", vertical: i.works_in ?? "all", tag: i.tag ?? "all" } } });
+  return { content: "The button is in the chat." };
+}
+
 function save(calls: Call[]) {
-  const before = new Map(contactsNow().map((c) => [c.id, c]));
-  const { changed, outcomes } = change(calls, contactsNow(), toDay(new Date()));
-  put(changed);
+  const before = new Map(contactsNow().map((c) => [c.id, c])), earlier = setup;
+  const { changed, outcomes, setup: next, files } = change(calls, contactsNow(), toDay(new Date()));
+  if (next) { saveSetup(next); told = `The deck's setup: ${sayOf(setup)}`; }
+  void put(changed);
+  for (const kind of files) void exportAs(kind);
+  const kept = setup;
   /** Returns why it could not be undone, or null. */
   const undo = (): string | null => {
     const now = new Map(contactsNow().map((c) => [c.id, c]));
-    if (changed.some((c) => now.get(c.id)?.updatedAt !== c.updatedAt)) return "These cards have changed since. Open them to correct them.";
-    put(changed.flatMap((c) => before.get(c.id) ?? []), changed.filter((c) => !before.has(c.id)).map((c) => c.id));
+    if (changed.some((c) => now.get(c.id)?.updatedAt !== c.updatedAt) || (next && setup !== kept)) return next ? "The setup or these cards have changed since. Ask Whis to change them back." : "These cards have changed since. Open them to correct them.";
+    void put(changed.flatMap((c) => before.get(c.id) ?? []), changed.filter((c) => !before.has(c.id)).map((c) => c.id));
+    if (next) saveSetup(earlier);
     return null;
   };
-  return { outcomes, undo };
+  return { outcomes, undo: changed.length || next ? undo : null };
 }

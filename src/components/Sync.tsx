@@ -7,7 +7,7 @@ import { readAddress, serverAddress } from "../lib/server.ts";
 import { put, say } from "../lib/store.ts";
 import { connectServer, dropOffer, leaveServer, syncNow, useOffer, useSync, type Offer } from "../lib/sync.ts";
 
-const at = (ms: number) => new Date(ms).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+const at = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 /** Calls, contacts and recordings on this phone. Shown only inside the Android app. */
 export function PhoneSection({ nav }: { nav: Nav }) {
@@ -18,7 +18,7 @@ export function PhoneSection({ nav }: { nav: Nav }) {
     <section className="block">
       <h2>This phone</h2>
       {allowed ? <p>New contacts and calls are added each time you open the app.{doneAt > 0 && ` Last checked at ${at(doneAt)}.`}</p>
-        : <p>Let Network Deck read your contacts and call history. Everyone in your phone book is added to Sort, and calls go on their cards.</p>}
+        : <p>Let Whisdeck read your contacts and call history. Everyone in your phone book is added to Sort, and calls go on their cards.</p>}
       <div className="actions">{allowed ? <button className="button" disabled={busy} onClick={() => void syncPhone()}>{busy ? "Checking…" : "Check now"}</button> : <button className="button primary" onClick={() => void connectPhone()}>Allow contacts and calls</button>}</div>
       {allowed && <>
         <h3>Call recordings</h3>
@@ -48,8 +48,8 @@ export function ServerSection({ nav }: { nav: Nav }) {
       <h2>Your server</h2>
       {on && address ? <>
         <p role="status">{busy ? "Syncing…" : doneAt ? `Up to date at ${at(doneAt)}.` : "Waiting to sync."} Connected to {new URL(address).host}.</p>
-        <p>{claude ? "Claude is ready. Its key stays on your server, and this device never sees it." : "Claude is not set up yet. Add your Claude key in the dashboard."}</p>
-        <div className="actions"><button className="button" disabled={busy} onClick={() => void syncNow()}>Sync now</button>{claude && <button className="button" onClick={() => nav.show("ask")}>Ask Claude</button>}
+        <p>{claude ? "Whis is ready. The Claude key stays on your server, and this device never sees it." : "Whis cannot talk yet. Add your Claude key in the dashboard."}</p>
+        <div className="actions"><button className="button" disabled={busy} onClick={() => void syncNow()}>Sync now</button>{claude && <button className="button" onClick={() => nav.show("ask")}>Talk to Whis</button>}
           <Dashboard /><button className="link danger" onClick={() => void leaveServer()}>Disconnect this device</button></div>
       </> : <ConnectForm key={offer?.code} offer={offer} />}
       {on && offer && <p className="error" role="alert">This device is already connected. To use another server, disconnect it first, then open the link again.</p>}
@@ -72,8 +72,8 @@ function ConnectForm({ offer }: { offer: Offer | null }) {
   const linked = !!offer && inPhoneApp(), host = known && new URL(known).host;
   return (
     <form className="connect" onSubmit={connect}>
-      <p>{offer ? <>Connect this device to <strong>{host ?? "your server"}</strong>?</> : "Sync between devices and Claude run on a server of your own. Open its dashboard, choose Add a device, and scan the picture or enter the code here."}</p>
-      {app && <a className="button primary" href={app}>Open in the Network Deck app</a>}
+      <p>{offer ? <>Connect this device to <strong>{host ?? "your server"}</strong>?</> : "Sync between devices and talking to Whis run on a server of your own. Open its dashboard, choose Add a device, and scan the picture or enter the code here."}</p>
+      {app && <a className="button primary" href={app}>Open in the Whisdeck app</a>}
       <label className="field"><span>Server address</span><input inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="https://" value={address} onChange={(e) => setAddress(e.target.value)} /></label>
       <label className="field"><span>Code from the dashboard</span><input autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="ABCDE-FGHJK" value={code} onChange={(e) => setCode(e.target.value)} /></label>
       <p className={linked ? "notice alarm" : "muted"}>{linked && "A link filled this in. Go on only if you just made it in your own dashboard. "}When you connect, {EVERYTHING} is copied to {host ?? "the server"}. Connect only to a server that is yours.</p>

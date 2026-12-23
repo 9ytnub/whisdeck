@@ -2,7 +2,7 @@
 import { useSearchParams } from "next/navigation";
 import type { ChannelId } from "./deck.ts";
 
-export const VIEWS = ["today", "people", "sort", "network", "ask", "settings"] as const;
+export const VIEWS = ["ask", "today", "people", "sort", "network", "settings"] as const;
 export type View = (typeof VIEWS)[number];
 /** id is a contact id, or "new" for the add form. log opens the conversation box on that channel. */
 type Place = { view: View; id?: string | null; log?: ChannelId };
@@ -11,7 +11,7 @@ const url = ({ view, id, log }: Place) => `?${new URLSearchParams({ view, ...(id
 
 export function useNav() {
   const params = useSearchParams();
-  const view = VIEWS.find((v) => v === params.get("view")) ?? "today";
+  const view = VIEWS.find((v) => v === params.get("view")) ?? "ask";
   const id = params.get("id");
   return {
     view, id, log: params.get("log") as ChannelId | null,

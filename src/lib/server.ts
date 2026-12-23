@@ -43,11 +43,11 @@ export function deviceName(agent = navigator.userAgent, app = inPhoneApp()): str
 export async function pair(address: string, code: string): Promise<{ problem: string } | { newServer: boolean }> {
   let r: Response;
   try { r = await fetch(`${address}/api/pair`, { method: "POST", signal: AbortSignal.timeout(30_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name: deviceName() }) }); }
-  catch (e) { console.warn("Could not reach the server", e); return { problem: navigator.onLine ? "No Network Deck server answered at this address. Check it, and that the server is running." : "No internet. Connect to it, then try again." }; }
+  catch (e) { console.warn("Could not reach the server", e); return { problem: navigator.onLine ? "No Whisdeck server answered at this address. Check it, and that the server is running." : "No internet. Connect to it, then try again." }; }
   if (r.status === 403) return { problem: "This code is wrong or no longer valid. Make a new one in your server's dashboard." };
   if (r.status === 429) return { problem: "Too many tries. Wait 15 minutes, then use a new code." };
   const got = r.ok ? ((await r.json().catch(() => null)) as { token?: unknown; server?: unknown } | null) : null;
-  if (typeof got?.token !== "string" || typeof got.server !== "string") return { problem: r.status === 503 ? "The server is running but cannot reach its database. Open its dashboard to see what is missing." : "Something answered at this address, but it is not a working Network Deck server." };
+  if (typeof got?.token !== "string" || typeof got.server !== "string") return { problem: r.status === 503 ? "The server is running but cannot reach its database. Open its dashboard to see what is missing." : "Something answered at this address, but it is not a working Whisdeck server." };
   const newServer = readPref("server-id") !== got.server;
   writePref("server", address); writePref("server-id", got.server); writePref("device-token", got.token);
   return { newServer };
