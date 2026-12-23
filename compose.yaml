@@ -1,0 +1,35 @@
+# Your own Network Deck server. Run ./setup.sh first: it writes .env with random passwords.
+services:
+  app:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?run ./setup.sh first}
+      DATABASE_URL: postgres://deck:${DB_PASSWORD:?run ./setup.sh first}@db:5432/deck
+    volumes: [recordings:/data]
+    # Only this machine can reach it. Caddy below, or Tailscale, brings it to your phone over https.
+    ports: ["127.0.0.1:${PORT:-8080}:8080"]
+    depends_on: { db: { condition: service_healthy } }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment: { POSTGRES_USER: deck, POSTGRES_DB: deck, POSTGRES_PASSWORD: "${DB_PASSWORD}" }
+    volumes: [database:/var/lib/postgresql]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "deck"], interval: 5s, timeout: 3s, retries: 20 }
+
+  # Started only when setup.sh was given a domain. Gets and renews the https certificate by itself.
+  https:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to app:8080
+    ports: ["80:80", "443:443"]
+    volumes: [certificates:/data]
+    depends_on: [app]
+
+volumes: { database: {}, recordings: {}, certificates: {} }

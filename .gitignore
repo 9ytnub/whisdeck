@@ -1,0 +1,21 @@
+node_modules
+.next
+out
+next-env.d.ts
+*.tsbuildinfo
+graft
+.remember
+# Contact files never belong in the repo.
+*.vcf
+network-deck-*.json
+network-deck-*.csv
+server/node_modules
+server/public
+server/lib/assistant.js
+server/.vercel
+.env*
+android/build
+*.apk
+*.keystore
+.claude
+.env

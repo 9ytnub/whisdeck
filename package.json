@@ -1,0 +1,32 @@
+{
+  "name": "network-deck",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 4322",
+    "build": "next build && node scripts/offline.mjs",
+    "start": "python3 -m http.server 4321 --bind 127.0.0.1 --directory out",
+    "android": "pnpm build && node scripts/android.mjs",
+    "server:build": "pnpm build && node scripts/server.mjs",
+    "server": "pnpm server:build && vercel deploy --prod --cwd server",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-force-exit 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "next": "16.4.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "uqr": "0.1.3"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "6.0.3"
+  }
+}

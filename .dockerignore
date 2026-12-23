@@ -1,0 +1,16 @@
+**
+!src
+!public
+!scripts
+!server/api
+!server/lib
+!server/serve.js
+!server/vercel.json
+!server/package.json
+!server/pnpm-lock.yaml
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!next.config.ts
+!tsconfig.json
+server/lib/assistant.js
