@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SYSTEM, TOOLS, change, isChange, look, wrongWith, type Call } from "../src/lib/assistant-tools.ts";
-import { newContact, type Contact } from "../src/lib/deck.ts";
+import { applySetup, newContact, type Contact } from "../src/lib/deck.ts";
+import { templateFor } from "../src/lib/setup.ts";
+
+applySetup(templateFor("property"));
 
 const T = "2026-12-23";
 let n = 0;

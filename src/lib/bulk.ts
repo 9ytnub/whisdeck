@@ -1,5 +1,5 @@
 // Changes to several people at once. Pure: the caller saves the result and offers Undo.
-import type { Contact } from "./deck.ts";
+import { cleanTags, type Contact } from "./deck.ts";
 import { fillAndKeep } from "./files.ts";
 
 const once = <T,>(list: T[], key: (x: T) => string): T[] => [...new Map(list.map((x) => [key(x), x])).values()];
@@ -30,7 +30,7 @@ export function mergePeople(contacts: Contact[], keepId: string, ids: string[]):
   const next = all.flatMap((c) => c.next ?? []).sort((a, b) => a.date.localeCompare(b.date))[0] ?? null;
   const merged: Contact = {
     ...others.reduce(fillAndKeep, keep),
-    roles: [...new Set(all.flatMap((c) => c.roles))], verticals: [...new Set(all.flatMap((c) => c.verticals))],
+    roles: [...new Set(all.flatMap((c) => c.roles))], verticals: [...new Set(all.flatMap((c) => c.verticals))], tags: cleanTags(all.flatMap((c) => c.tags)),
     log: once(all.flatMap((c) => c.log), (e) => e.id), jobs: once(all.flatMap((c) => c.jobs), (j) => j.id),
     links: once(all.flatMap((c) => c.links).map((l) => ({ ...l, to: one(l.to) })).filter((l) => l.to !== keepId), (l) => `${l.to} ${l.kind}`),
     next, personal: all.every((c) => c.personal), createdAt: Math.min(...all.map((c) => c.createdAt)), updatedAt: Date.now(),

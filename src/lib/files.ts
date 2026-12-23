@@ -1,22 +1,26 @@
 import {
-  CHANNELS, LINK_KINDS, ROLES, VERTICALS, displayName, isUnsorted, labelOf, lastSpoke, matchKey, newContact, phoneKey, sidesOf,
-  type Contact, type Job, type Link, type LogEntry, type RoleId, type VerticalId,
+  CHANNELS, LINK_KINDS, cleanTags, displayName, isUnsorted, labelOf, lastSpoke, matchKey, newContact, phoneKey, setup, sidesOf, splitTags, toDay,
+  type Contact, type Job, type Link, type LogEntry,
 } from "./deck.ts";
+import { strength } from "./graph.ts";
+import { SETUP_ID, reviveSetup, templateFor, type Setup } from "./setup.ts";
 
-export const BACKUP_FORMAT = "network-deck/backup";
-export const GRAPH_FORMAT = "network-deck/graph";
+export const BACKUP_FORMAT = "whisdeck/backup";
+export const GRAPH_FORMAT = "whisdeck/graph";
+/** The names files had before the app was renamed. They still open. */
+const OLD_BACKUP = "network-deck/backup", OLD_GRAPH = "network-deck/graph";
 const VERSION = 1;
 
-/** What a file import would do. Nothing is saved until the user agrees. */
-export type Plan = { kind: "people" | "backup"; added: Contact[]; updated: Contact[]; unchanged: number; skipped: number; recordings: Map<string, Blob> };
-export type Draft = Pick<Contact, "name" | "phones" | "email" | "company" | "trade" | "area" | "about" | "roles" | "verticals">;
+/** What a file import would do. Nothing is saved until the user agrees. setup: the one inside a backup. */
+export type Plan = { kind: "people" | "backup"; added: Contact[]; updated: Contact[]; unchanged: number; skipped: number; recordings: Map<string, Blob>; setup: Setup | null };
+export type Draft = Pick<Contact, "name" | "phones" | "email" | "company" | "trade" | "area" | "about" | "roles" | "verticals"> & { tags?: string[] };
 
 /** Thrown with a message meant for the user. */
 export class FileProblem extends Error {}
 
 export function planFile(fileName: string, text: string, existing: Contact[]): Plan {
   const body = text.replace(/^\uFEFF/, "");
-  if (/\.json$/i.test(fileName) || body.trimStart().startsWith("{")) { const { contacts, recordings } = parseBackup(body); return { ...planRestore(existing, contacts), recordings }; }
+  if (/\.json$/i.test(fileName) || body.trimStart().startsWith("{")) { const { contacts, recordings, setup } = parseBackup(body); return { ...planRestore(existing, contacts), recordings, setup }; }
   const drafts = /BEGIN:VCARD/i.test(body) ? parseVcf(body) : parseCsv(body);
   if (drafts.length === 0) throw new FileProblem("There are no contacts in this file.");
   return planImport(existing, drafts);
@@ -61,11 +65,14 @@ export function parseVcf(text: string): Draft[] {
     else if (key === "TITLE") card.trade ||= unescapeVcf(value);
     else if (key === "ADR") card.area ||= parts(value)[3] ?? "";
     else if (key === "NOTE") card.about ||= unescapeVcf(value);
+    else if (key === "CATEGORIES") card.tags = ownTags([...card.tags!, ...value.split(/(?<!\\),/).map(unescapeVcf)]);
   }
   return out;
 }
 
-const blankDraft = (): Draft => ({ name: "", phones: [], email: "", company: "", trade: "", area: "", about: "", roles: [], verticals: [] });
+const blankDraft = (): Draft => ({ name: "", phones: [], email: "", company: "", trade: "", area: "", about: "", roles: [], verticals: [], tags: [] });
+/** Without the groups Google puts everyone in by itself. */
+const ownTags = (list: string[]) => cleanTags(list).filter((t) => !t.startsWith("*") && t !== "mycontacts");
 
 /* ---------- spreadsheets (.csv) ---------- */
 
@@ -91,9 +98,10 @@ export function parseRows(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim()));
 }
 
-type Column = "first" | "middle" | "last" | "name" | "phones" | "email" | "company" | "trade" | "area" | "about" | "roles" | "verticals";
+type Column = "first" | "middle" | "last" | "name" | "phones" | "email" | "company" | "trade" | "area" | "about" | "roles" | "verticals" | "tags";
 const COLUMNS: [RegExp, Column | null][] = [
   [/^(roles?|type|category|contact type)$/, "roles"],
+  [/^(tags?|labels?)$/, "tags"],
   [/(type|label)$|phonetic/, null], // Google's "Phone 1 - Label" and "Phonetic First Name" are not phone numbers
   [/^(first|given) name$/, "first"], [/^(middle|additional) name$/, "middle"], [/^(last|family) name$/, "last"],
   [/^(full |contact |display |person )?name$/, "name"],
@@ -112,7 +120,7 @@ function columnFor(header: string): Column | null {
 }
 
 const pick = <T extends { id: string; label: string }>(list: readonly T[], cell: string): T["id"][] => {
-  const words = cell.toLowerCase().split(/[,;/]/).map((w) => w.trim());
+  const words = cell.toLowerCase().split(/[,;]/).flatMap((w) => [w, ...w.split("/")]).map((w) => w.trim());
   return list.filter((x) => words.includes(x.id) || words.includes(x.label.toLowerCase())).map((x) => x.id);
 };
 
@@ -129,8 +137,9 @@ export function parseCsv(text: string): Draft[] {
       if (!col || !cell) return;
       if (col === "first" || col === "middle" || col === "last") name[col] = cell;
       else if (col === "phones") d.phones.push(...cell.split(/:::|[,;/]/).map((p) => p.trim()).filter(Boolean));
-      else if (col === "roles") d.roles.push(...pick(ROLES, cell));
-      else if (col === "verticals") d.verticals.push(...pick(VERTICALS, cell));
+      else if (col === "roles") d.roles.push(...pick(setup.roles, cell));
+      else if (col === "verticals") d.verticals.push(...pick(setup.kinds, cell));
+      else if (col === "tags") d.tags = ownTags([...d.tags!, ...splitTags(cell)]);
       else d[col] ||= cell;
     });
     d.name ||= [name.first, name.middle, name.last].filter(Boolean).join(" ");
@@ -161,6 +170,7 @@ export function fillBlanks(c: Contact, d: Draft): Contact {
     name: c.name || d.name, email: c.email || d.email, company: c.company || d.company, trade: c.trade || d.trade,
     area: c.area || d.area, about: c.about || d.about,
     roles: c.roles.length ? c.roles : d.roles, verticals: c.verticals.length ? c.verticals : d.verticals,
+    tags: cleanTags([...c.tags, ...(d.tags ?? [])]),
     phones: addPhones(c.phones, d.phones),
   };
   if (d.name && d.name.trim().toLowerCase() !== out.name.trim().toLowerCase()) {
@@ -197,14 +207,14 @@ export function planImport(existing: Contact[], drafts: Draft[]): Plan {
     const match = d.phones.length
       ? d.phones.flatMap((p) => byPhone.get(matchKey(p)) ?? []).find((c) => samePerson(c, d))
       : byEmail.get(d.email.toLowerCase());
-    if (!match) { const c = newContact({ ...d, createdAt: now, updatedAt: now }); touched.add(c.id); index(c); continue; }
+    if (!match) { const c = newContact({ ...d, tags: cleanTags(d.tags ?? []), createdAt: now, updatedAt: now }); touched.add(c.id); index(c); continue; }
     const before = current.get(match.id)!, after = fillBlanks(before, d);
     if (JSON.stringify(before) === JSON.stringify(after)) { unchanged++; continue; }
     touched.add(match.id);
     index({ ...after, updatedAt: now });
   }
   const changed = [...touched].map((id) => current.get(id)!);
-  return { kind: "people", added: changed.filter((c) => !known.has(c.id)), updated: changed.filter((c) => known.has(c.id)), unchanged, skipped, recordings: new Map() };
+  return { kind: "people", added: changed.filter((c) => !known.has(c.id)), updated: changed.filter((c) => known.has(c.id)), unchanged, skipped, recordings: new Map(), setup: null };
 }
 
 /* ---------- backup ---------- */
@@ -214,36 +224,39 @@ const str = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWe
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
 const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const oneOf = <T extends { id: string }>(opts: readonly T[], v: unknown): T["id"] | undefined => opts.find((o) => o.id === v)?.id;
-const manyOf = <T extends { id: string }>(opts: readonly T[], v: unknown): T["id"][] => (Array.isArray(v) ? [...new Set(v.flatMap((x) => oneOf(opts, x) ?? []))] : []);
+/** Any role or kind id is kept, listed or not: a setup that arrives late must never strip a card. */
+const shortId = (v: unknown) => (str(v).length <= 40 ? str(v) : "");
+const ids = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.map(shortId).filter(Boolean))] : []);
 const time = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 /** Rebuild a contact from untrusted JSON, keeping only what the app understands. */
 export function revive(v: unknown): Contact | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
-  if (!str(o.id)) return null;
+  if (!str(o.id) || o.id === SETUP_ID) return null;
   const next = o.next as { date?: unknown; note?: unknown } | null | undefined;
   return {
     id: str(o.id), name: str(o.name), phones: Array.isArray(o.phones) ? o.phones.map(str).filter(Boolean) : [],
     email: str(o.email), company: str(o.company), trade: str(o.trade), area: str(o.area), about: str(o.about),
-    roles: manyOf(ROLES, o.roles) as RoleId[], verticals: manyOf(VERTICALS, o.verticals) as VerticalId[],
+    roles: ids(o.roles), verticals: ids(o.verticals), tags: Array.isArray(o.tags) ? cleanTags(o.tags.map(str)) : [],
     log: list(o.log).flatMap((e): LogEntry[] => (str(e.id) && isDay(e.date) ? [{ id: str(e.id), date: e.date, channel: oneOf(CHANNELS, e.channel) ?? "note", text: str(e.text), ...(str(e.audio) ? { audio: str(e.audio) } : {}), ...(e.missed === true ? { missed: true as const } : {}) }] : [])),
-    jobs: list(o.jobs).flatMap((j): Job[] => { const vertical = oneOf(VERTICALS, j.vertical); return str(j.id) && vertical ? [{ id: str(j.id), vertical, title: str(j.title), year: str(j.year) }] : []; }),
+    jobs: list(o.jobs).flatMap((j): Job[] => (str(j.id) ? [{ id: str(j.id), vertical: shortId(j.vertical), title: str(j.title), year: str(j.year) }] : [])),
     links: list(o.links).flatMap((l): Link[] => { const kind = oneOf(LINK_KINDS, l.kind); return str(l.to) && kind ? [{ to: str(l.to), kind }] : []; }),
     next: next && isDay(next.date) ? { date: next.date, note: str(next.note) } : null,
     personal: o.personal === true, createdAt: time(o.createdAt), updatedAt: time(o.updatedAt),
   };
 }
 
-export function parseBackup(text: string): { contacts: Contact[]; recordings: Map<string, Blob> } {
-  let data: { format?: unknown; version?: unknown; contacts?: unknown; recordings?: unknown };
+export function parseBackup(text: string): { contacts: Contact[]; recordings: Map<string, Blob>; setup: Setup | null } {
+  let data: { format?: unknown; version?: unknown; contacts?: unknown; recordings?: unknown; setup?: unknown };
   try { data = JSON.parse(text); } catch { throw new FileProblem("This file is damaged or incomplete. Try another copy of the backup."); }
-  if (data?.format === GRAPH_FORMAT) throw new FileProblem("This is a CRM export, not a backup. Choose the file that starts with network-deck-backup.");
-  if (data?.format !== BACKUP_FORMAT || !Array.isArray(data.contacts)) throw new FileProblem("This is not a Network Deck backup.");
-  if (typeof data.version !== "number" || data.version > VERSION) throw new FileProblem("This backup was made by a newer version of Network Deck. Update this one first.");
+  if (data?.format === GRAPH_FORMAT || data?.format === OLD_GRAPH) throw new FileProblem("This is a CRM export, not a backup. Choose the file with backup in its name.");
+  if ((data?.format !== BACKUP_FORMAT && data?.format !== OLD_BACKUP) || !Array.isArray(data.contacts)) throw new FileProblem("This is not a Whisdeck backup.");
+  if (typeof data.version !== "number" || data.version > VERSION) throw new FileProblem("This backup was made by a newer version of Whisdeck. Update this one first.");
   const contacts = data.contacts.flatMap((c) => revive(c) ?? []), used = new Set(contacts.flatMap((c) => c.log.flatMap((e) => e.audio ?? []))), recordings = new Map<string, Blob>();
   for (const [id, url] of Object.entries(data.recordings && typeof data.recordings === "object" ? data.recordings : {})) { const blob = used.has(id) ? fromDataUrl(url) : null; if (blob) recordings.set(id, blob); }
-  return { contacts, recordings };
+  // Decks from before setups existed were all property decks.
+  return { contacts, recordings, setup: data.format === OLD_BACKUP ? { ...templateFor("property"), updatedAt: 1 } : reviveSetup(data.setup) };
 }
 
 function fromDataUrl(url: unknown): Blob | null {
@@ -271,6 +284,7 @@ export function mergeCopies(mine: Contact, theirs: Contact): Contact {
   const [older, newer] = theirs.updatedAt > mine.updatedAt ? [mine, theirs] : [theirs, mine];
   return {
     ...newer, id: mine.id, createdAt: Math.min(mine.createdAt, theirs.createdAt), phones: addPhones(newer.phones, older.phones),
+    tags: cleanTags([...older.tags, ...newer.tags]),
     log: union(older.log, newer.log, (e) => e.id), jobs: union(older.jobs, newer.jobs, (j) => j.id),
     links: union(older.links, newer.links, (l) => `${l.to} ${l.kind}`),
   };
@@ -279,7 +293,8 @@ export function mergeCopies(mine: Contact, theirs: Contact): Contact {
 /** Two cards for one person that were filled in apart, such as a sorted one and a fresh import. A blank on the newer one means "not filled in yet", never "deleted". */
 export function joinCards(mine: Contact, theirs: Contact): Contact {
   const [older, newer] = theirs.updatedAt > mine.updatedAt ? [mine, theirs] : [theirs, mine];
-  return { ...fillAndKeep(mergeCopies(mine, theirs), older), next: newer.next ?? older.next, personal: newer.personal || (older.personal && isUnsorted(newer)) };
+  // Roles are counted as written, not by the setup, so that every device joins two cards the same way.
+  return { ...fillAndKeep(mergeCopies(mine, theirs), older), next: newer.next ?? older.next, personal: newer.personal || (older.personal && newer.roles.length === 0) };
 }
 
 // shortcut: deletions are not recorded, so merging an old backup brings deleted people back. Add tombstones if two devices are used daily.
@@ -295,7 +310,7 @@ export function planRestore(existing: Contact[], incoming: Contact[]): Plan {
     if (twin) { taken.add(twin.id); newIdFor.set(c.id, twin.id); }
     return { c, twin };
   });
-  const plan: Plan = { kind: "backup", added: [], updated: [], unchanged: 0, skipped: 0, recordings: new Map() };
+  const plan: Plan = { kind: "backup", added: [], updated: [], unchanged: 0, skipped: 0, recordings: new Map(), setup: null };
   for (const { c, twin } of pairs) {
     const theirs = { ...c, links: c.links.map((l) => ({ ...l, to: newIdFor.get(l.to) ?? l.to })) };
     if (!twin) { plan.added.push(theirs); continue; }
@@ -307,8 +322,8 @@ export function planRestore(existing: Contact[], incoming: Contact[]): Plan {
 }
 
 /** A backup in pieces, one for each recording, because all together they can be longer than one text may be. */
-export async function* backupParts(contacts: Contact[], recordings: Map<string, Blob>, now = new Date()): AsyncGenerator<string> {
-  yield `${JSON.stringify({ format: BACKUP_FORMAT, version: VERSION, exportedAt: now.toISOString(), contacts }, null, 1).slice(0, -2)},\n "recordings": {`;
+export async function* backupParts(contacts: Contact[], recordings: Map<string, Blob>, now = new Date(), mine: Setup | null = null): AsyncGenerator<string> {
+  yield `${JSON.stringify({ format: BACKUP_FORMAT, version: VERSION, exportedAt: now.toISOString(), ...(mine ? { setup: mine } : {}), contacts }, null, 1).slice(0, -2)},\n "recordings": {`;
   let between = "\n  ";
   for (const [id, blob] of recordings) { yield `${between}${JSON.stringify(id)}: ${JSON.stringify(await toDataUrl(blob))}`; between = ",\n  "; }
   yield "\n }\n}";
@@ -317,24 +332,24 @@ export async function* backupParts(contacts: Contact[], recordings: Map<string, 
 /* ---------- CRM export ---------- */
 
 /** Only sorted business contacts leave for the CRM. Not relevant and unsorted people stay on the device. */
-export const forCrm = (contacts: Contact[]) => contacts.filter((c) => !c.personal && c.roles.length > 0);
+export const forCrm = (contacts: Contact[]) => contacts.filter((c) => !c.personal && !isUnsorted(c));
 
 const e164 = (p: string) => { const k = phoneKey(p); return k ? `+${k}` : p; };
 
 export function toGraph(contacts: Contact[], now = new Date()): string {
   const people = forCrm(contacts), ids = new Set(people.map((c) => c.id));
   return JSON.stringify({
-    format: GRAPH_FORMAT, version: VERSION, exportedAt: now.toISOString(),
+    format: GRAPH_FORMAT, version: VERSION, exportedAt: now.toISOString(), field: setup.field, groups: setup.groups, roles: setup.roles, kinds: setup.kinds,
     nodes: people.map((c) => ({
       id: c.id, name: displayName(c), phones: c.phones.map(e164), email: c.email || null, company: c.company || null,
-      trade: c.trade || null, area: c.area || null, about: c.about || null, roles: c.roles, sides: sidesOf(c), verticals: c.verticals,
+      trade: c.trade || null, area: c.area || null, about: c.about || null, roles: c.roles, groups: sidesOf(c), kinds: c.verticals, tags: c.tags, strength: strength(c, toDay(now)),
       lastContactOn: lastSpoke(c), followUp: c.next, createdAt: new Date(c.createdAt).toISOString(), updatedAt: new Date(c.updatedAt).toISOString(),
     })),
     // "A introduced B" always points from the introducer to the person introduced.
     edges: people.flatMap((c) => c.links.filter((l) => ids.has(l.to)).map((l) =>
       l.kind === "introduced_by" ? { from: l.to, to: c.id, relation: "introduced" } : { from: c.id, to: l.to, relation: l.kind })),
-    activities: people.flatMap((c) => c.log.map((e) => ({ id: e.id, contactId: c.id, date: e.date, channel: e.channel, text: e.text || (e.audio ? "Voice note, kept in Network Deck" : "") }))),
-    work: people.flatMap((c) => c.jobs.map((j) => ({ id: j.id, contactId: c.id, vertical: j.vertical, title: j.title, year: j.year || null }))),
+    activities: people.flatMap((c) => c.log.map((e) => ({ id: e.id, contactId: c.id, date: e.date, channel: e.channel, text: e.text || (e.audio ? "Voice note, kept in Whisdeck" : "") }))),
+    work: people.flatMap((c) => c.jobs.map((j) => ({ id: j.id, contactId: c.id, kind: j.vertical || null, title: j.title, year: j.year || null }))),
   }, null, 1);
 }
 
@@ -348,10 +363,10 @@ export function toCsv(contacts: Contact[]): string {
   const rows = forCrm(contacts).map((c) => {
     const [first = "", ...others] = c.phones.map(e164);
     return [
-      displayName(c), first, others.join("; "), c.email, c.company, c.trade, c.area, c.roles.map((r) => labelOf(ROLES, r)).join("; "),
-      c.verticals.map((v) => labelOf(VERTICALS, v)).join("; "), lastSpoke(c) ?? "", c.next?.date ?? "", c.next?.note ?? "", c.about, c.id,
+      displayName(c), first, others.join("; "), c.email, c.company, c.trade, c.area, c.roles.map((r) => labelOf(setup.roles, r)).join("; "),
+      c.verticals.map((v) => labelOf(setup.kinds, v)).join("; "), c.tags.join("; "), lastSpoke(c) ?? "", c.next?.date ?? "", c.next?.note ?? "", c.about, c.id,
     ];
   });
-  const header = ["Name", "Phone", "Other phones", "Email", "Company", "Trade", "Area", "Role", "Works in", "Last spoke", "Follow up on", "Follow up for", "Notes", "Deck id"];
+  const header = ["Name", "Phone", "Other phones", "Email", "Company", "Trade", "Area", "Role", "Works in", "Tags", "Last spoke", "Follow up on", "Follow up for", "Notes", "Deck id"];
   return "\uFEFF" + [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
 }

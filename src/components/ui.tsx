@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import { SIDES, displayName, labelOf, phoneKey, sidesOf, ROLES, type ChannelId, type Contact, type SideId } from "../lib/deck.ts";
+import { displayName, labelOf, phoneKey, setup, sidesOf, type ChannelId, type Contact, type SideId } from "../lib/deck.ts";
 
 const PATHS = {
   today: "M4 7.5h16M8 3.5v4M16 3.5v4M5.5 5.5h13A1.5 1.5 0 0 1 20 7v12a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V7a1.5 1.5 0 0 1 1.5-1.5ZM9 14l2.2 2.2L15.500 12",
@@ -30,16 +30,20 @@ export const Icon = ({ name }: { name: IconName }) => (
   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>
 );
 
-/** Each group has its own shape as well as its own colour, so neither has to be told apart alone. */
-export const SHAPES: Record<SideId, string> = {
-  demand: "M0-9A9 9 0 1 1 0 9 9 9 0 1 1 0-9Z",
-  supply: "M-8-8H8V8H-8Z",
-  agent: "M0-11 11 0 0 11-11 0Z",
-  vendor: "M0-10 10.500 8.500H-10.500Z",
-};
+/** Each group has its own shape as well as its own colour, so neither has to be told apart alone. Both go by the group's place in the setup. */
+const SHAPES = [
+  "M0-9A9 9 0 1 1 0 9 9 9 0 1 1 0-9Z",
+  "M-8-8H8V8H-8Z",
+  "M0-11 11 0 0 11-11 0Z",
+  "M0-10 10.500 8.500H-10.500Z",
+];
+export function lookOf(side: SideId): { cls: string; shape: string } {
+  const i = Math.max(0, setup.groups.findIndex((g) => g.id === side));
+  return { cls: `g${i + 1}`, shape: SHAPES[i]! };
+}
 
 export const Mark = ({ side }: { side: SideId }) => (
-  <svg className={`mark ${side}`} viewBox="-12 -12 24 24" aria-hidden="true"><path d={SHAPES[side]} /></svg>
+  <svg className={`mark ${lookOf(side).cls}`} viewBox="-12 -12 24 24" aria-hidden="true"><path d={lookOf(side).shape} /></svg>
 );
 
 export const Marks = ({ contact }: { contact: Contact }) => {
@@ -47,21 +51,21 @@ export const Marks = ({ contact }: { contact: Contact }) => {
   return (
     <span className="marks">
       {sides.length ? sides.map((s) => <Mark key={s} side={s} />) : <span className="mark none" />}
-      <span className="sr">{sides.length ? sides.map((s) => labelOf(SIDES, s)).join(", ") : "Not sorted"}</span>
+      <span className="sr">{sides.length ? sides.map((s) => labelOf(setup.groups, s)).join(", ") : "Not sorted"}</span>
     </span>
   );
 };
 
-export const roleLine = (c: Contact) => (c.trade ? [c.trade] : c.roles.map((r) => labelOf(ROLES, r))).concat(c.company || []).concat(c.area || []).join(", ");
+export const roleLine = (c: Contact) => (c.trade ? [c.trade] : c.roles.map((r) => labelOf(setup.roles, r))).concat(c.company || []).concat(c.area || []).join(", ");
 
 export function Chips<T extends string>({ label, options, value, onToggle, keys }: {
-  label: string; options: readonly { id: T; label: string; side?: SideId }[]; value: readonly T[]; onToggle: (id: T) => void; keys?: string;
+  label: string; options: readonly { id: T; label: string; group?: SideId }[]; value: readonly T[]; onToggle: (id: T) => void; keys?: string;
 }) {
   return (
     <div className="chips" role="group" aria-label={label}>
       {options.map((o, i) => (
         <button key={o.id} type="button" className="chip" aria-pressed={value.includes(o.id)} onClick={() => onToggle(o.id)}>
-          {o.side && <Mark side={o.side} />}{o.label}{keys?.[i] && <kbd>{keys[i]}</kbd>}
+          {o.group && <Mark side={o.group} />}{o.label}{keys?.[i] && <kbd>{keys[i]}</kbd>}
         </button>
       ))}
     </div>
@@ -91,12 +95,13 @@ export const Header = ({ title, sub, children }: { title: string; sub?: ReactNod
 export function VisitingCard({ contact, children, headingRef }: { contact: Contact; children?: ReactNode; headingRef?: React.Ref<HTMLHeadingElement> }) {
   const sides = sidesOf(contact);
   return (
-    <article className="visiting" data-side={sides[0] ?? "none"}>
+    <article className="visiting" data-side={sides[0] ? lookOf(sides[0]).cls : "none"}>
       <div className="logo" aria-hidden="true">{sides.map((s) => <Mark key={s} side={s} />)}</div>
       <h2 ref={headingRef} tabIndex={-1}>{displayName(contact)}</h2>
       {(contact.trade || contact.company) && <p>{[contact.trade, contact.company].filter(Boolean).join(", ")}</p>}
       <p className="numbers">{contact.phones.join("   ") || contact.email}</p>
       {contact.area && <p className="muted">{contact.area}</p>}
+      {contact.tags.length > 0 && <p className="muted hashes">{contact.tags.map((t) => `#${t}`).join(" ")}</p>}
       {children}
     </article>
   );

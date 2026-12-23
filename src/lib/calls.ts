@@ -1,5 +1,5 @@
 // Turns the phone's call history and its call recordings into conversations on people's cards.
-import { matchKey, toDay, type Contact, type LogEntry } from "./deck.ts";
+import { isUnsorted, matchKey, phoneKey, setup, toDay, type Contact, type LogEntry } from "./deck.ts";
 
 /** One line of the phone's call history. at is when it started, in milliseconds. */
 export type Call = { number: string; name: string; at: number; seconds: number; way: "in" | "out" };
@@ -13,7 +13,7 @@ export const callId = (c: Call) => `call-${c.at}-${digits(c.number)}`;
 
 const sayLength = (s: number) => (s < 60 ? `${s} sec` : `${Math.round(s / 60)} min`);
 export function describe(c: Call): string {
-  const time = new Date(c.at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+  const time = new Date(c.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   if (c.seconds === 0) return c.way === "in" ? `Missed their call at ${time}` : `Called at ${time}, no answer`;
   return `${c.way === "in" ? "They called" : "Called"} at ${time}, ${sayLength(c.seconds)}`;
 }
@@ -48,7 +48,7 @@ export function strangers(contacts: Contact[], calls: Call[], after: number): St
   const people = byNumber(contacts), found = new Map<string, Stranger>();
   for (const c of calls) {
     // Short service numbers and toll-free lines are not people.
-    if (c.at < after || digits(c.number).length < 10 || /^(\+?91|0)?1[48]\d{8,}$/.test(c.number.replace(/[\s-]/g, ""))) continue;
+    if (c.at < after || (digits(c.number).length < 10 && !phoneKey(c.number)) || (setup.region === "IN" && /^(\+?91|0)?1[48]\d{8,}$/.test(c.number.replace(/[\s-]/g, "")))) continue;
     const k = matchKey(c.number);
     if (people.has(k)) continue;
     const s = found.get(k) ?? { number: c.number, name: c.name, calls: 0, last: 0 };
@@ -85,6 +85,6 @@ export function pairRecordings(calls: Call[], recordings: Recording[]): Map<stri
 /** Calls on sorted business cards that have no recording yet. Nobody else's recordings are ever copied. */
 export function missingRecordings(contacts: Contact[], calls: Call[], recordings: Recording[]) {
   const pairs = pairRecordings(calls, recordings);
-  return contacts.filter((c) => !c.personal && c.roles.length > 0)
+  return contacts.filter((c) => !c.personal && !isUnsorted(c))
     .flatMap((c) => c.log.flatMap((e) => { const recording = e.audio ? undefined : pairs.get(e.id); return recording ? [{ contactId: c.id, entryId: e.id, recording }] : []; }));
 }

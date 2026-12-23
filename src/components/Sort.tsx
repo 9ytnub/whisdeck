@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { ROLES, VERTICALS, guess, isUnsorted, type Contact, type RoleId, type VerticalId } from "../lib/deck.ts";
+import { guess, isUnsorted, setup, type Contact, type RoleId, type VerticalId } from "../lib/deck.ts";
 import type { Nav } from "../lib/nav.ts";
 import { say, update } from "../lib/store.ts";
 import { Chips, Header, Icon, VisitingCard, toggle } from "./ui.tsx";
@@ -9,7 +9,8 @@ import { Chips, Header, Icon, VisitingCard, toggle } from "./ui.tsx";
 const FAR = 90;
 /** Degrees of tilt for each pixel dragged. */
 const TILT = .045;
-const ROLE_KEYS = "123456789", WORK_KEYS = "qwertyu";
+// Not o, s, x or z, which open, skip, set aside and undo.
+const ROLE_KEYS = "1234567890", WORK_KEYS = "qwertyuip";
 
 export function Sort({ contacts, nav }: { contacts: Contact[]; nav: Nav }) {
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -34,7 +35,8 @@ export function Sort({ contacts, nav }: { contacts: Contact[]; nav: Nav }) {
     setPicks(null);
     if (nav.id) nav.closeCard();
   }
-  const keep = () => { if (!top || !pick.roles.length) return; update(top.id, (c) => ({ ...c, roles: pick.roles, verticals: pick.verticals })); leave({ ...top, roles: pick.roles }, "kept"); };
+  const keep = () => { if (!top || !pick.roles.length) return; // An unsorted card can still hold roles the setup no longer lists. They stay.
+    update(top.id, (c) => ({ ...c, roles: [...new Set([...c.roles, ...pick.roles])], verticals: pick.verticals })); leave({ ...top, roles: pick.roles }, "kept"); };
   const aside = () => { if (!top) return; update(top.id, (c) => ({ ...c, personal: true })); leave(top, "aside"); };
   const skip = () => { if (!top) return; setSkipped((s) => [...s, top.id]); leave(top, "aside", true); };
   const undo = () => {
@@ -81,7 +83,7 @@ export function Sort({ contacts, nav }: { contacts: Contact[]; nav: Nav }) {
     function onKey(e: KeyboardEvent) {
       const at = e.target as HTMLElement;
       if (e.ctrlKey || e.metaKey || e.altKey || nav.id || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)) return;
-      const key = e.key.toLowerCase(), role = ROLES[ROLE_KEYS.indexOf(key)], work = VERTICALS[WORK_KEYS.indexOf(key)];
+      const key = e.key.toLowerCase(), role = setup.roles[ROLE_KEYS.indexOf(key)], work = setup.kinds[WORK_KEYS.indexOf(key)];
       if (role) setRole(role.id);
       else if (work) setWork(work.id);
       // On a chip, Enter moves on (Space still toggles it). On any other button it presses that button.
@@ -116,8 +118,8 @@ export function Sort({ contacts, nav }: { contacts: Contact[]; nav: Nav }) {
         {gone && gone.contact.id !== top.id && <div key={`gone-${gone.contact.id}`} className={`leaving ${gone.way}`} style={{ "--drag": `${gone.from}px`, "--turn": `${gone.from * TILT}deg` } as React.CSSProperties} aria-hidden="true" onAnimationEnd={() => setGone(null)}><VisitingCard contact={gone.contact} /></div>}
       </div>
       <p className="muted swipe-hint">Swipe right for the next card, left if not relevant. Tap the card to open it.</p>
-      <div className="field"><span>Who are they?</span><Chips label="Who are they?" options={ROLES} value={pick.roles} onToggle={setRole} keys={ROLE_KEYS} /></div>
-      <div className="field"><span>What are they involved in? <span className="muted">Optional</span></span><Chips label="What are they involved in?" options={VERTICALS} value={pick.verticals} onToggle={setWork} keys={WORK_KEYS.toUpperCase()} /></div>
+      <div className="field"><span>Who are they?</span><Chips label="Who are they?" options={setup.roles} value={pick.roles} onToggle={setRole} keys={ROLE_KEYS} /></div>
+      {setup.kinds.length > 0 && <div className="field"><span>What are they involved in? <span className="muted">Optional</span></span><Chips label="What are they involved in?" options={setup.kinds} value={pick.verticals} onToggle={setWork} keys={WORK_KEYS.toUpperCase()} /></div>}
       {hint && hint.roles.length > 0 && !picks && <p className="muted">Picked from the name. Change it if it is wrong.</p>}
       <div className="actions sort-actions sticky">
         <button className="button primary" disabled={!pick.roles.length} onClick={keep}>Next card<kbd>Enter</kbd></button>

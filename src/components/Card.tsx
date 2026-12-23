@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  CHANNELS, LINK_KINDS, ROLES, VERTICALS, addDays, displayName, findSamePhone, labelOf, logged, matches, neighbourMap, newContact, newId, sayDay,
+  CHANNELS, LINK_KINDS, addDays, allTags, displayName, findSamePhone, isUnsorted, labelOf, logged, matches, neighbourMap, newContact, newId, sayDay, setup, splitTags,
   type ChannelId, type Contact, type Day, type LinkKind, type VerticalId,
 } from "../lib/deck.ts";
 import type { Nav } from "../lib/nav.ts";
@@ -32,8 +32,8 @@ export function CardPanel({ contacts, today, nav }: Props) {
     <>
       {bar("")}
       <VisitingCard contact={contact} headingRef={heading}>
-        <p className="tags">{[...contact.roles.map((r) => labelOf(ROLES, r)), ...contact.verticals.map((v) => labelOf(VERTICALS, v))].map((t) => <span key={t}>{t}</span>)}
-          {contact.personal && <span>Not relevant</span>}{contact.roles.length === 0 && !contact.personal && <button className="link" onClick={() => setEditing(true)}>Say who this is</button>}</p>
+        <p className="tags">{[...contact.roles.map((r) => labelOf(setup.roles, r)), ...contact.verticals.map((v) => labelOf(setup.kinds, v))].map((t, i) => <span key={i}>{t}</span>)}
+          {contact.personal && <span>Not relevant</span>}{isUnsorted(contact) && <button className="link" onClick={() => setEditing(true)}>Say who this is</button>}</p>
       </VisitingCard>
       <div className="actions reach"><Reach contact={contact} labels onReach={(ch) => nav.openCard(contact.id, ch)} /></div>
       {contact.next && <div className="followup"><p><strong>Follow up {sayDay(contact.next.date, today)}</strong>{contact.next.note && ` ${contact.next.note}`}</p>
@@ -103,7 +103,7 @@ function Composer({ contact, today, channel }: { contact: Contact; today: Day; c
       <div className="quick">{QUICK.map((q) => <button key={q} type="button" className="link" onClick={() => setText((t) => (t ? `${t.replace(/[.\s]*$/, "")}. ${q}` : q))}>{q}</button>)}</div>
       <div className="field"><span>Speak again</span><Chips label="Speak again" options={LATER} value={later ? [later] : []} onToggle={(id) => setLater(later === id ? null : id)} /></div>
       {later && <div className="pair">{later === "pick" && <label className="field"><span>Day</span><input type="date" required min={today} value={day} onChange={(e) => setDay(e.target.value)} /></label>}
-        <label className="field"><span>What for?</span><input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Send floor plan" /></label></div>}
+        <label className="field"><span>What for?</span><input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Send the details" /></label></div>}
       <div className="composer-end">
         <label className="field inline"><span>Happened on</span><input type="date" max={today} value={date || today} onChange={(e) => setDate(e.target.value)} /></label>
         <button className="button primary">Save</button>
@@ -136,23 +136,23 @@ function History({ contact, today }: { contact: Contact; today: Day }) {
 
 function Jobs({ contact }: { contact: Contact }) {
   const [adding, setAdding] = useState(false);
-  const [vertical, setVertical] = useState<VerticalId>(contact.verticals[0] ?? "residential");
+  const [vertical, setVertical] = useState<VerticalId>(contact.verticals.find((v) => setup.kinds.some((k) => k.id === v)) ?? setup.kinds[0]?.id ?? "");
   const [title, setTitle] = useState(""), [year, setYear] = useState("");
   function save(e: FormEvent) {
     e.preventDefault();
-    update(contact.id, (c) => ({ ...c, jobs: [...c.jobs, { id: newId(), vertical, title: title.trim(), year: year.trim() }], verticals: c.verticals.includes(vertical) ? c.verticals : [...c.verticals, vertical] }));
+    update(contact.id, (c) => ({ ...c, jobs: [...c.jobs, { id: newId(), vertical, title: title.trim(), year: year.trim() }], verticals: !vertical || c.verticals.includes(vertical) ? c.verticals : [...c.verticals, vertical] }));
     setTitle(""); setYear(""); setAdding(false);
   }
   const jobs = [...contact.jobs].sort((a, b) => b.year.localeCompare(a.year));
   return (
     <section>
       <div className="section-head"><h3>Work done together</h3>{!adding && <button className="button" onClick={() => setAdding(true)}>Add work</button>}</div>
-      {jobs.length > 0 && <ul className="plain">{jobs.map((j) => <li key={j.id}><span><strong>{j.title || labelOf(VERTICALS, j.vertical)}</strong> <span className="muted">{[j.title && labelOf(VERTICALS, j.vertical), j.year].filter(Boolean).join(", ")}</span></span>
+      {jobs.length > 0 && <ul className="plain">{jobs.map((j) => <li key={j.id}><span><strong>{j.title || labelOf(setup.kinds, j.vertical)}</strong> <span className="muted">{[j.title && labelOf(setup.kinds, j.vertical), j.year].filter(Boolean).join(", ")}</span></span>
         <button className="icon-button small" aria-label={`Remove ${j.title || j.vertical}`} onClick={() => changeMany([contact.id], (c) => ({ ...c, jobs: c.jobs.filter((x) => x.id !== j.id) }), "Work removed.")}><Icon name="close" /></button></li>)}</ul>}
-      {jobs.length === 0 && !adding && <p className="none-yet">Deals, rentals, interiors: whatever you have done with them.</p>}
+      {jobs.length === 0 && !adding && <p className="none-yet">Deals, projects, favours: whatever you have done together.</p>}
       {adding && <form className="subform" onSubmit={save}>
-        <Chips label="Kind of work" options={VERTICALS} value={[vertical]} onToggle={setVertical} />
-        <div className="pair"><label className="field"><span>What was it?</span><input autoFocus required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Leased 2BHK in Baner" /></label>
+        {setup.kinds.length > 0 && <Chips label="Kind of work" options={setup.kinds} value={[vertical]} onToggle={setVertical} />}
+        <div className="pair"><label className="field"><span>What was it?</span><input autoFocus required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Finished their project" /></label>
           <label className="field short"><span>Year</span><input inputMode="numeric" pattern="[0-9]{4}" title="Four digits, like 2024" value={year} onChange={(e) => setYear(e.target.value)} placeholder="2024" /></label></div>
         <div className="actions"><button className="button primary">Add work</button><button type="button" className="button" onClick={() => setAdding(false)}>Cancel</button></div>
       </form>}
@@ -200,6 +200,8 @@ function PersonForm({ contacts, contact, nav, onDone }: { contacts: Contact[]; c
   const [opened] = useState(contact), [d, setD] = useState(() => contact ?? newContact());
   const [phones, setPhones] = useState(() => (d.phones.length ? d.phones : [""]));
   const [missing, setMissing] = useState(false);
+  const [typedTags, setTags] = useState(() => d.tags.join(", "));
+  const tags = splitTags(typedTags), used = allTags(contacts).slice(0, 12);
   const field = (key: "name" | "email" | "company" | "trade" | "area" | "about") => ({ value: d[key], onChange: (e: { target: { value: string } }) => setD({ ...d, [key]: e.target.value }) });
   const numbers = phones.map((p) => p.trim()).filter(Boolean);
   const twin = findSamePhone(contacts, numbers, contact?.id);
@@ -207,7 +209,7 @@ function PersonForm({ contacts, contact, nav, onDone }: { contacts: Contact[]; c
   function save(e: FormEvent) {
     e.preventDefault();
     if (!d.name.trim() && numbers.length === 0) { setMissing(true); return; }
-    const edits = { name: d.name.trim(), phones: numbers, email: d.email.trim(), company: d.company.trim(), trade: d.trade.trim(), area: d.area.trim(), about: d.about.trim(), roles: d.roles, verticals: d.verticals };
+    const edits = { name: d.name.trim(), phones: numbers, email: d.email.trim(), company: d.company.trim(), trade: d.trade.trim(), area: d.area.trim(), about: d.about.trim(), roles: d.roles, verticals: d.verticals, tags };
     // Only what was changed here is saved: sync may have brought something new to this card since it was opened.
     if (opened) update(opened.id, (c) => merge3(opened, { ...opened, ...edits, personal: opened.personal && edits.roles.length === opened.roles.length, updatedAt: Date.now() }, c));
     else void put([{ ...d, ...edits }]);
@@ -221,11 +223,13 @@ function PersonForm({ contacts, contact, nav, onDone }: { contacts: Contact[]; c
       {phones.map((p, i) => <label key={i} className="field"><span>{i === 0 ? "Phone" : "Another number"}</span><input type="tel" autoComplete="off" value={p} onChange={(e) => setPhones(phones.map((x, j) => (j === i ? e.target.value : x)))} /></label>)}
       {numbers.length === phones.length && <button type="button" className="link" onClick={() => setPhones([...phones, ""])}>Add another number</button>}
       {twin && <p className="notice flat" role="status"><span>{displayName(twin)} already has this number.</span><button type="button" className="button" onClick={() => nav.openCard(twin.id)}>Open their card</button></p>}
-      <div className="field"><span>Who are they?</span><Chips label="Who are they?" options={ROLES} value={d.roles} onToggle={(r) => setD({ ...d, roles: toggle(d.roles, r) })} /></div>
-      <div className="field"><span>What are they involved in?</span><Chips label="What are they involved in?" options={VERTICALS} value={d.verticals} onToggle={(v) => setD({ ...d, verticals: toggle(d.verticals, v) })} /></div>
-      <div className="pair"><label className="field"><span>What they do</span><input placeholder="Carpenter" {...field("trade")} /></label><label className="field"><span>Company</span><input {...field("company")} /></label></div>
-      <div className="pair"><label className="field"><span>Area</span><input placeholder="Baner, Pune" {...field("area")} /></label><label className="field"><span>Email</span><input type="email" autoComplete="off" autoCapitalize="none" {...field("email")} /></label></div>
-      <label className="field"><span>About them</span><textarea rows={4} placeholder="Budget, what they are looking for, how you met" {...field("about")} /></label>
+      <div className="field"><span>Who are they?</span><Chips label="Who are they?" options={setup.roles} value={d.roles} onToggle={(r) => setD({ ...d, roles: toggle(d.roles, r) })} /></div>
+      {setup.kinds.length > 0 && <div className="field"><span>What are they involved in?</span><Chips label="What are they involved in?" options={setup.kinds} value={d.verticals} onToggle={(v) => setD({ ...d, verticals: toggle(d.verticals, v) })} /></div>}
+      <div className="field"><label className="field"><span>Tags</span><input autoComplete="off" autoCapitalize="none" placeholder="Separate with commas" value={typedTags} onChange={(e) => setTags(e.target.value)} /></label>
+        {used.length > 0 && <Chips label="Tags you use" options={used} value={tags} onToggle={(t) => setTags(toggle(tags, t).join(", "))} />}</div>
+      <div className="pair"><label className="field"><span>What they do</span><input placeholder="Designer" {...field("trade")} /></label><label className="field"><span>Company</span><input {...field("company")} /></label></div>
+      <div className="pair"><label className="field"><span>Area</span><input placeholder="City or neighbourhood" {...field("area")} /></label><label className="field"><span>Email</span><input type="email" autoComplete="off" autoCapitalize="none" {...field("email")} /></label></div>
+      <label className="field"><span>About them</span><textarea rows={4} placeholder="What they need, what they offer, how you met" {...field("about")} /></label>
       <div className="actions sticky"><button className="button primary">{contact ? "Save changes" : "Add person"}</button></div>
     </form>
   );

@@ -1,9 +1,10 @@
 // Joins edits made to one person on two devices. Pure, so it can be tested without a server.
 import type { Contact } from "./deck.ts";
 import { joinCards, revive, samePerson } from "./files.ts";
+import { SETUP_ID, reviveSetup, type Setup } from "./setup.ts";
 
-/** What the server held for a person the last time this device agreed with it. body is null for someone deleted. */
-export type Synced = { id: string; rev: number; body: Contact | null };
+/** What the server held for a person the last time this device agreed with it. body is null for someone deleted. at: for the setup, the updatedAt agreed on. */
+export type Synced = { id: string; rev: number; body: Contact | null; at?: number };
 export type Row = { id: string; rev: number; body: unknown };
 
 const text = (v: unknown) => JSON.stringify(v);
@@ -32,6 +33,8 @@ export function merge3(base: Contact, mine: Contact, theirs: Contact): Contact {
     out.about = [first.about, ...other.about.split("\n").filter((l) => !known.has(l))].filter(Boolean).join("\n");
   }
   out.phones = mergeList(base.phones, mine.phones, theirs.phones, (p) => p, mineNewer);
+  // What was agreed before there were tags has none.
+  out.tags = mergeList(base.tags ?? [], mine.tags, theirs.tags, (t) => t, mineNewer);
   out.log = mergeList(base.log, mine.log, theirs.log, (e) => e.id, mineNewer);
   out.jobs = mergeList(base.jobs, mine.jobs, theirs.jobs, (j) => j.id, mineNewer);
   out.links = mergeList(base.links, mine.links, theirs.links, (l) => `${l.to} ${l.kind}`, mineNewer);
@@ -42,6 +45,7 @@ export function merge3(base: Contact, mine: Contact, theirs: Contact): Contact {
 export function receive(contacts: Contact[], synced: Map<string, Synced>, rows: Row[]): { changed: Contact[]; gone: string[]; marks: Synced[] } {
   const here = new Map(contacts.map((c) => [c.id, c])), changed = new Map<string, Contact>(), gone: string[] = [], marks: Synced[] = [], moved = new Map<string, string>();
   for (const row of rows) {
+    if (row.id === SETUP_ID) continue;
     const base = synced.get(row.id), theirs = revive(row.body);
     if (base && row.rev <= base.rev) continue;
     marks.push({ id: row.id, rev: row.rev, body: theirs });
@@ -68,3 +72,24 @@ export function outgoing(contacts: Contact[], synced: Map<string, Synced>): { id
     ...[...synced.values()].filter((s) => s.body && !here.has(s.id)).map((s) => ({ id: s.id, base: s.rev, body: null })),
   ];
 }
+
+/* The setup is one row beside the people. Its mark has no body, so it is never sent as deleted. */
+
+/** take: the server's setup, when it should replace this one. The first time it always does; afterwards the later edit wins. */
+export function receiveSetup(mine: Setup | null, synced: Map<string, Synced>, rows: Row[]): { take: Setup | null; mark: Synced | null } {
+  const row = rows.find((r) => r.id === SETUP_ID), was = synced.get(SETUP_ID);
+  if (!row || (was && row.rev <= was.rev)) return { take: null, mark: null };
+  const theirs = reviveSetup(row.body);
+  const take = theirs && (!was || !mine || theirs.updatedAt > mine.updatedAt) ? theirs : null;
+  // One that cannot be read, such as from a newer version, counts as agreed, so that it is not written over.
+  return { take, mark: { id: SETUP_ID, rev: row.rev, body: null, at: theirs ? theirs.updatedAt : mine?.updatedAt } };
+}
+
+export function outgoingSetup(mine: Setup | null, synced: Map<string, Synced>): { id: string; base: number; body: Setup }[] {
+  const was = synced.get(SETUP_ID);
+  return mine && mine.updatedAt > (was?.at ?? -1) ? [{ id: SETUP_ID, base: was?.rev ?? 0, body: mine }] : [];
+}
+
+/** What to remember once the server has taken a change. */
+export const agreed = (sent: { id: string; body: Contact | Setup | null }, rev: number): Synced =>
+  sent.id === SETUP_ID ? { id: sent.id, rev, body: null, at: (sent.body as Setup).updatedAt } : { id: sent.id, rev, body: sent.body as Contact | null };

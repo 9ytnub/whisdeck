@@ -1,45 +1,24 @@
 import { normalizePhone } from "./phone-match-key.ts";
+import { setupProblem, templateFor, type Setup } from "./setup.ts";
 
-/** Numbers written without a country code are read as numbers from this country. */
-const HOME_REGION = "IN";
+/** What this deck is for. Everything that names a group, role or kind of work reads it. */
+export let setup: Setup = templateFor("general");
+export function applySetup(s: Setup) {
+  setup = s;
+  // Search text holds role names and phone numbers, and both come from the setup.
+  haystacks = new WeakMap();
+}
 
-export const SIDES = [
-  { id: "demand", label: "Buyers & tenants" },
-  { id: "supply", label: "Sellers & owners" },
-  { id: "agent", label: "Agents" },
-  { id: "vendor", label: "Vendors & services" },
-] as const;
-export type SideId = (typeof SIDES)[number]["id"];
-
-export const ROLES = [
-  { id: "buyer", label: "Buyer", side: "demand" },
-  { id: "tenant", label: "Tenant", side: "demand" },
-  { id: "investor", label: "Investor", side: "demand" },
-  { id: "seller", label: "Seller", side: "supply" },
-  { id: "landlord", label: "Landlord", side: "supply" },
-  { id: "builder", label: "Builder", side: "supply" },
-  { id: "agent", label: "Agent", side: "agent" },
-  { id: "vendor", label: "Vendor", side: "vendor" },
-  { id: "professional", label: "Legal & loans", side: "vendor" },
-] as const;
-export type RoleId = (typeof ROLES)[number]["id"];
-
-export const VERTICALS = [
-  { id: "residential", label: "Residential" },
-  { id: "commercial", label: "Commercial" },
-  { id: "land", label: "Land" },
-  { id: "rental", label: "Rental" },
-  { id: "sales", label: "Sales" },
-  { id: "interior", label: "Interior" },
-  { id: "renovation", label: "Renovation" },
-] as const;
-export type VerticalId = (typeof VERTICALS)[number]["id"];
+/** Ids from the setup: a group, a role and a kind of work. */
+export type SideId = string;
+export type RoleId = string;
+export type VerticalId = string;
 
 export const CHANNELS = [
   { id: "call", label: "Call" },
   { id: "whatsapp", label: "WhatsApp" },
   { id: "meeting", label: "Met" },
-  { id: "visit", label: "Site visit" },
+  { id: "visit", label: "Visit" },
   { id: "email", label: "Email" },
   { id: "note", label: "Note" },
 ] as const;
@@ -71,6 +50,8 @@ export type Contact = {
   about: string;
   roles: RoleId[];
   verticals: VerticalId[];
+  /** Free words of the user's own, cleaned by cleanTags. */
+  tags: string[];
   log: LogEntry[];
   jobs: Job[];
   links: Link[];
@@ -91,7 +72,7 @@ export function newContact(fields: Partial<Contact> = {}): Contact {
   const now = Date.now();
   return {
     id: newId(), name: "", phones: [], email: "", company: "", trade: "", area: "", about: "",
-    roles: [], verticals: [], log: [], jobs: [], links: [], next: null, personal: false,
+    roles: [], verticals: [], tags: [], log: [], jobs: [], links: [], next: null, personal: false,
     createdAt: now, updatedAt: now, ...fields,
   };
 }
@@ -125,24 +106,54 @@ export function sayDay(day: Day, today: Day): string {
   if (n > 1 && n <= 7) return `in ${n} days`;
   if (n < 0 && n >= -30) return `${-n} days ago`;
   const sameYear = day.slice(0, 4) === today.slice(0, 4);
-  return fromDay(day).toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
+  return fromDay(day).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
 }
 
 /* ---------- reading a contact ---------- */
 
 /** One comparable form for every spelling of a number, or null when it is not a full phone number. */
 export function phoneKey(raw: string): string | null {
-  return normalizePhone(raw.replace(/[\u00a0\u2007\u202f]/g, " ").replace(/[\u2010-\u2015]/g, "-").replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ""), HOME_REGION)?.digits ?? null;
+  return normalizePhone(raw.replace(/[\u00a0\u2007\u202f]/g, " ").replace(/[\u2010-\u2015]/g, "-").replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ""), setup.region)?.digits ?? null;
 }
 
 /** For comparing two numbers. Short codes and toll-free numbers have no full form, so their digits stand in. */
 export const matchKey = (raw: string): string => phoneKey(raw) ?? (raw.replace(/\D/g, "") || raw);
 
 export function sidesOf(c: Contact): SideId[] {
-  return [...new Set(c.roles.map((r) => ROLES.find((x) => x.id === r)!.side))];
+  return [...new Set(c.roles.flatMap((r) => setup.roles.find((x) => x.id === r)?.group ?? []))];
 }
 
-export const isUnsorted = (c: Contact) => !c.personal && c.roles.length === 0;
+/** Also true for someone whose roles the setup no longer lists, so that they come back to Sort. */
+export const isUnsorted = (c: Contact) => !c.personal && sidesOf(c).length === 0;
+
+/** Why the deck cannot change to this setup, in words for the user, or null. */
+export function problemWith(s: Setup, contacts: Contact[]): string | null {
+  const wrong = setupProblem(s);
+  if (wrong) return wrong;
+  const people = contacts.filter((c) => !c.personal);
+  for (const [dropped, has] of [
+    [setup.roles.filter((r) => !s.roles.some((x) => x.id === r.id)), (c: Contact, id: string) => c.roles.includes(id)],
+    [setup.kinds.filter((k) => !s.kinds.some((x) => x.id === k.id)), (c: Contact, id: string) => c.verticals.includes(id) || c.jobs.some((j) => j.vertical === id)],
+  ] as const) for (const { id, label } of dropped) {
+    const n = people.filter((c) => has(c, id)).length;
+    if (n) return `“${label}” cannot be removed: ${n} ${n === 1 ? "person still has" : "people still have"} it. Change them first.`;
+  }
+  return null;
+}
+
+/* ---------- tags ---------- */
+
+export const cleanTags = (list: string[]): string[] => [...new Set(list.map((t) => t.trim().toLowerCase().slice(0, 40).replace(/[\ud800-\udbff]$/, "").trim()).filter(Boolean))];
+
+/** Tags typed or filed as one text. The commas of Arabic, Chinese and Japanese count too, as does Google's ":::". */
+export const splitTags = (text: string): string[] => cleanTags(text.split(/:::|[,;\u060c\u3001\uff0c]/));
+
+/** Most used first. */
+export function allTags(contacts: Contact[]): { id: string; label: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const c of contacts) for (const t of c.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+  return [...counts].map(([id, count]) => ({ id, label: id, count })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
 
 export function lastSpoke(c: Contact): Day | null {
   let last: Day | null = null;
@@ -152,17 +163,18 @@ export function lastSpoke(c: Contact): Day | null {
 
 export const displayName = (c: Contact) => c.name || c.phones[0] || c.email || "No name";
 
+/** An id the list does not have, such as a role since removed, is shown in a readable form. */
 export function labelOf<T extends { id: string; label: string }>(list: readonly T[], id: string): string {
-  return list.find((x) => x.id === id)?.label ?? id;
+  return list.find((x) => x.id === id)?.label ?? id.replace(/[-_]+/g, " ").replace(/^./, (ch) => ch.toUpperCase());
 }
 
-const haystacks = new WeakMap<Contact, string>();
+let haystacks = new WeakMap<Contact, string>();
 function haystack(c: Contact): string {
   let h = haystacks.get(c);
   if (h === undefined) {
     h = [
       c.name, c.company, c.trade, c.area, c.about, c.email, c.next?.note ?? "",
-      ...c.roles.map((r) => labelOf(ROLES, r)), ...c.verticals, ...c.jobs.map((j) => `${j.title} ${j.year} ${j.vertical}`), ...c.log.map((e) => e.text),
+      ...c.roles.map((r) => labelOf(setup.roles, r)), ...c.verticals.map((v) => labelOf(setup.kinds, v)), ...c.tags, ...c.jobs.map((j) => `${j.title} ${j.year} ${labelOf(setup.kinds, j.vertical)}`), ...c.log.map((e) => e.text),
       ...c.phones.map((p) => `${p.replace(/\D/g, "")} ${phoneKey(p) ?? ""}`),
     ].join(" ").toLowerCase();
     haystacks.set(c, h);
@@ -186,15 +198,13 @@ export function findSamePhone(contacts: Contact[], phones: string[], exceptId?: 
 
 /* ---------- today ---------- */
 
-export const QUIET_AFTER_DAYS = 30;
-
 export function agenda(contacts: Contact[], today: Day) {
   const planned = contacts.filter((c) => !c.personal && c.next).sort((a, b) => a.next!.date.localeCompare(b.next!.date));
   const weekOut = addDays(today, 7);
   const quiet = contacts
-    .filter((c) => !c.personal && c.roles.length > 0 && !c.next)
+    .filter((c) => !c.personal && !isUnsorted(c) && !c.next)
     .map((c) => ({ c, last: lastSpoke(c) }))
-    .filter(({ last }) => last === null || daysBetween(last, today) >= QUIET_AFTER_DAYS)
+    .filter(({ last }) => last === null || daysBetween(last, today) >= setup.quietAfter)
     // Longest silence first. People with nothing logged come after those with a known gap.
     .sort((a, b) => (a.last ?? "9999").localeCompare(b.last ?? "9999"))
     .map(({ c }) => c);
@@ -233,30 +243,22 @@ export function neighbourMap(contacts: Contact[]): Map<string, Neighbour[]> {
 
 /* ---------- sorting help ---------- */
 
-const HINTS: { words: RegExp; role?: RoleId; vertical?: VerticalId }[] = [
-  { words: /\b(broker|agent|realtor|realty|realtors|estate|properties|property)\b/i, role: "agent" },
-  { words: /\b(builder|builders|developer|developers|constructions?|infra)\b/i, role: "builder" },
-  { words: /\b(carpenter|interiors?|furniture|modular|decor|curtains?)\b/i, role: "vendor", vertical: "interior" },
-  { words: /\b(painter|plumber|electrician|contractor|tiles?|mason|pop|waterproofing|renovation|civil|ac repair)\b/i, role: "vendor", vertical: "renovation" },
-  { words: /\b(advocate|adv|lawyer|notary|loans?|bank|registration|architect)\b/i, role: "professional" },
-  { words: /\b(owner|landlord)\b/i, role: "landlord" },
-  { words: /\b(tenant)\b/i, role: "tenant", vertical: "rental" },
-  { words: /\b(buyer|purchaser)\b/i, role: "buyer", vertical: "sales" },
-  { words: /\b(seller)\b/i, role: "seller", vertical: "sales" },
-  { words: /\b(investor)\b/i, role: "investor" },
-  { words: /\b(plots?|land|na plot|farm)\b/i, vertical: "land" },
-  { words: /\b(shop|office|showroom|godown|warehouse|commercial)\b/i, vertical: "commercial" },
-  { words: /\b(flat|\d ?bhk|bungalow|villa|residential)\b/i, vertical: "residential" },
-  { words: /\b(rent|rental|lease)\b/i, vertical: "rental" },
-];
+// Chinese, Japanese and Thai write words without spaces, so there a word sits inside a run of letters.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+
+/** A whole word, or its plural with an s. A digit may touch it, as in "2BHK". */
+function hasWord(text: string, word: string): boolean {
+  const w = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(UNSPACED.test(word) ? w : `(?<![\\p{L}\\p{M}])${w}s?(?![\\p{L}\\p{M}])`, "iu").test(text);
+}
 
 /** People save contacts as "Ramesh Carpenter". Read the obvious words so sorting starts half done. */
 export function guess(c: Contact): { roles: RoleId[]; verticals: VerticalId[] } {
   const text = `${c.name} ${c.company} ${c.trade}`;
-  const hits = HINTS.filter((h) => h.words.test(text));
+  const hit = (x: { words?: string[] }) => !!x.words?.some((w) => hasWord(text, w));
   return {
-    roles: [...new Set(hits.flatMap((h) => h.role ?? []))],
-    verticals: [...new Set([...c.verticals, ...hits.flatMap((h) => h.vertical ?? [])])],
+    roles: setup.roles.filter(hit).map((r) => r.id),
+    verticals: [...new Set([...c.verticals, ...setup.kinds.filter(hit).map((k) => k.id)])],
   };
 }
 

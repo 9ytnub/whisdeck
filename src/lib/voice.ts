@@ -16,10 +16,19 @@ type SpeechWindow = Window & { SpeechRecognition?: new () => Recogniser; webkitS
 const engineOf = (w: SpeechWindow): (new () => Recogniser) | undefined => inPhoneApp() ? PhoneSpeech : w.SpeechRecognition ?? w.webkitSpeechRecognition;
 
 export const LANGUAGES = [
-  { id: "en-IN", label: "English" }, { id: "hi-IN", label: "हिन्दी" }, { id: "mr-IN", label: "मराठी" }, { id: "gu-IN", label: "ગુજરાતી" }, { id: "pa-Guru-IN", label: "ਪੰਜਾਬੀ" },
+  { id: "en-US", label: "English (US)" }, { id: "en-GB", label: "English (UK)" }, { id: "en-IN", label: "English (India)" },
+  { id: "es", label: "Español" }, { id: "fr", label: "Français" }, { id: "de", label: "Deutsch" }, { id: "pt-BR", label: "Português" }, { id: "it", label: "Italiano" },
+  { id: "ru", label: "Русский" }, { id: "tr", label: "Türkçe" }, { id: "id", label: "Indonesia" }, { id: "ar", label: "العربية" }, { id: "zh-CN", label: "中文" }, { id: "ja", label: "日本語" }, { id: "ko", label: "한국어" },
+  { id: "hi-IN", label: "हिन्दी" }, { id: "mr-IN", label: "मराठी" }, { id: "gu-IN", label: "ગુજરાતી" }, { id: "pa-Guru-IN", label: "ਪੰਜਾਬੀ" },
   { id: "bn-IN", label: "বাংলা" }, { id: "ta-IN", label: "தமிழ்" }, { id: "te-IN", label: "తెలుగు" }, { id: "kn-IN", label: "ಕನ್ನಡ" }, { id: "ml-IN", label: "മലയാളം" },
 ] as const;
-export const spokenLanguage = (): string => LANGUAGES.find((l) => l.id === readPref("speech"))?.id ?? "en-IN";
+/** The listed language closest to this one, such as "es" for "es-MX". */
+function listed(tag: string) {
+  const base = (id: string) => id.split("-")[0];
+  return LANGUAGES.find((l) => l.id === tag) ?? LANGUAGES.find((l) => base(l.id) === base(tag));
+}
+/** The one chosen, or else the browser's own. */
+export const spokenLanguage = (): string => LANGUAGES.find((l) => l.id === readPref("speech"))?.id ?? listed(globalThis.navigator?.language ?? "")?.id ?? "en-US";
 export const setSpokenLanguage = (id: string) => writePref("speech", id);
 
 const NO_MIC = "The microphone is blocked. Allow it for this page in your browser's settings, then try again.";

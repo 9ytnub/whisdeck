@@ -1,10 +1,11 @@
 "use client";
 // Keeps this device and the user's own server the same. Every device works without internet and catches up later.
 import { useSyncExternalStore } from "react";
-import { outgoing, receive, type Row } from "./merge.ts";
+import { agreed, outgoing, outgoingSetup, receive, receiveSetup, type Row } from "./merge.ts";
 import { inPhoneApp } from "./phone.ts";
 import { NotConnected, call, isPaired, pair, readAddress } from "./server.ts";
-import { deckNow, forgetMark, forgetServer, keepClip, onChange, put, readClip, readPref, removePref, saveAgain, snapshot, writePref } from "./store.ts";
+import { SETUP_ID } from "./setup.ts";
+import { deckNow, forgetMark, forgetServer, keepClip, onChange, put, readClip, readPref, removePref, saveAgain, snapshot, takeSetup, writePref } from "./store.ts";
 
 /** Remembers how far this device has read. Kept with the synced copies, so both are lost or kept together. */
 const CURSOR = "#cursor", CLIP = "clip:", PART = 4_000_000, BATCH = 1_000_000;
@@ -44,9 +45,15 @@ async function pull() {
     if (since > latest) { stored(await forgetServer()); continue; }
     // Read again: the user may have typed something while the server was answering.
     const { contacts, synced } = await snapshot();
+    // This device no longer has the setup it agreed on, or an older version filed it as a person. Compare everything afresh.
+    const was = synced.get(SETUP_ID);
+    if (was && (was.body || (deckNow().setup?.updatedAt ?? 0) < (was.at ?? 0))) { stored(await forgetServer()); continue; }
+    // The setup first: it says how phone numbers are read, and so who is the same person.
+    const theirs = receiveSetup(deckNow().setup, synced, rows);
+    if (theirs.take) takeSetup(theirs.take);
     const { changed, gone, marks } = receive(contacts, synced, rows);
     if (deckNow().saveFailed) stored(false);
-    if (rows.length) stored(await put(changed, gone, undefined, [...marks, { id: CURSOR, rev: cursor, body: null }]) && !deckNow().saveFailed);
+    if (rows.length) stored(await put(changed, gone, undefined, [...marks, ...(theirs.mark ? [theirs.mark] : []), { id: CURSOR, rev: cursor, body: null }]) && !deckNow().saveFailed);
     if (!more) return;
   }
 }
@@ -54,14 +61,14 @@ async function pull() {
 /** Returns true when the server had newer versions, so another round is needed. */
 async function push(): Promise<boolean> {
   const { contacts, synced } = await snapshot();
-  const waiting = outgoing(contacts, synced);
+  const waiting = [...outgoingSetup(deckNow().setup, synced), ...outgoing(contacts, synced)];
   let refused = false;
   while (waiting.length) {
     const batch: typeof waiting = [];
     for (let size = 0; waiting.length && (batch.length === 0 || size < BATCH);) { const next = waiting.shift()!; size += new Blob([JSON.stringify(next)]).size; batch.push(next); }
     const { taken } = await post(Number.MAX_SAFE_INTEGER, batch);
     const revs = new Map(taken.map((t) => [t.id, t.rev]));
-    stored(await put([], [], undefined, batch.flatMap((b) => (revs.has(b.id) ? [{ id: b.id, rev: revs.get(b.id)!, body: b.body }] : []))) && !deckNow().saveFailed);
+    stored(await put([], [], undefined, batch.flatMap((b) => (revs.has(b.id) ? [agreed(b, revs.get(b.id)!)] : []))) && !deckNow().saveFailed);
     refused ||= taken.length < batch.length;
   }
   return refused;
@@ -143,7 +150,7 @@ export async function connectServer(typed: string, code: string): Promise<string
   if (!address) return "Enter the address of your server. It starts with https://";
   // The page was locked to the earlier server when it opened (see layout.tsx), and only opening it again lifts that.
   const lock = document.querySelector<HTMLMetaElement>("meta[data-lock]")?.dataset.lock;
-  if (lock && lock !== address && address !== window.location.origin) return "This device was connected to another server. Close Network Deck, open it again, then connect to this one.";
+  if (lock && lock !== address && address !== window.location.origin) return "This device was connected to another server. Close Whisdeck, open it again, then connect to this one.";
   const done = await pair(address, code);
   if ("problem" in done) return done.problem;
   // What another server held says nothing about this one.

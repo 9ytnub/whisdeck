@@ -1,9 +1,10 @@
 "use client";
 import { memo, useMemo, useRef, useState, type MouseEvent } from "react";
-import { ROLES, SIDES, VERTICALS, displayName, labelOf, lastSpoke, neighbourMap, place, ringOf, sayDay, sidesOf, type Contact, type Day, type SideId, type VerticalId } from "../lib/deck.ts";
+import { displayName, isUnsorted, lastSpoke, neighbourMap, place, ringOf, sayDay, setup, sidesOf, type Contact, type Day, type SideId, type VerticalId } from "../lib/deck.ts";
+import { overview } from "../lib/graph.ts";
 import type { Nav } from "../lib/nav.ts";
 import type { Filter } from "./Views.tsx";
-import { Header, Mark, Marks, SHAPES, roleLine } from "./ui.tsx";
+import { Header, Mark, Marks, lookOf, roleLine } from "./ui.tsx";
 
 type Node = { c: Contact; x: number; y: number; side: SideId };
 type Slice = { id: string; label: string; count: number; side: SideId };
@@ -18,8 +19,8 @@ const CORNERS = [
 ] as const;
 
 function layout(people: Contact[], side: SideId | "all", today: Day) {
-  const groupOf = (c: Contact) => (side === "all" ? sidesOf(c)[0]! : c.roles.find((r) => ROLES.find((x) => x.id === r)!.side === side)!);
-  const groups: Omit<Slice, "count">[] = side === "all" ? SIDES.map((s) => ({ ...s, side: s.id })) : ROLES.filter((r) => r.side === side);
+  const groupOf = (c: Contact) => (side === "all" ? sidesOf(c)[0] : c.roles.find((r) => setup.roles.find((x) => x.id === r)?.group === side));
+  const groups: Omit<Slice, "count">[] = side === "all" ? setup.groups.map((s) => ({ ...s, side: s.id })) : setup.roles.filter((r) => r.group === side).map((r) => ({ ...r, side }));
   const width = (2 * Math.PI) / groups.length, margin = groups.length > 1 ? 0.07 : 0;
   const nodes: Node[] = [];
   let gap = 60;
@@ -49,17 +50,20 @@ function spread(nodes: Node[], first: (n: Node) => boolean, scale: number): Node
 }
 
 const Dots = memo(function Dots({ nodes, scale, lit }: { nodes: Node[]; scale: number; lit: Set<string> | null }) {
-  return nodes.map((n) => <path key={n.c.id} className={`dot ${n.side}`} data-dim={(lit && !lit.has(n.c.id)) || undefined} d={SHAPES[n.side]} transform={`translate(${n.x.toFixed(1)} ${n.y.toFixed(1)}) scale(${scale.toFixed(2)})`} />);
+  return nodes.map((n) => <path key={n.c.id} className={`dot ${lookOf(n.side).cls}`} data-dim={(lit && !lit.has(n.c.id)) || undefined} d={lookOf(n.side).shape} transform={`translate(${n.x.toFixed(1)} ${n.y.toFixed(1)}) scale(${scale.toFixed(2)})`} />);
 });
 
 export function Network({ contacts, today, nav, showList }: { contacts: Contact[]; today: Day; nav: Nav; showList: (f: Partial<Filter>) => void }) {
-  const [side, setSide] = useState<SideId | "all">("all");
-  const [vertical, setVertical] = useState<VerticalId | "all">("all");
+  const [chosenSide, setSide] = useState<SideId | "all">("all");
+  const [chosenKind, setVertical] = useState<VerticalId | "all">("all");
+  // The setup can change while the map is open.
+  const side = setup.groups.some((g) => g.id === chosenSide) ? chosenSide : "all";
+  const vertical = setup.kinds.some((k) => k.id === chosenKind) ? chosenKind : "all";
   const [picked, setPicked] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const svg = useRef<SVGSVGElement>(null);
 
-  const business = useMemo(() => contacts.filter((c) => !c.personal && c.roles.length > 0), [contacts]);
+  const business = useMemo(() => contacts.filter((c) => !c.personal && !isUnsorted(c)), [contacts]);
   const people = useMemo(() => business.filter((c) => (side === "all" || sidesOf(c).includes(side)) && (vertical === "all" || c.verticals.includes(vertical))), [business, side, vertical]);
   const { nodes, slices, scale } = useMemo(() => layout(people, side, today), [people, side, today]);
   const around = useMemo(() => neighbourMap(business), [business]);
@@ -68,7 +72,10 @@ export function Network({ contacts, today, nav, showList }: { contacts: Contact[
 
   const pickedNode = picked ? at.get(picked) : undefined;
   const lit = useMemo(() => (pickedNode ? new Set([pickedNode.c.id, ...(around.get(pickedNode.c.id) ?? []).map((n) => n.id)]) : null), [pickedNode, around]);
-  const connectors = useMemo(() => people.map((c) => ({ c, n: new Set((around.get(c.id) ?? []).map((x) => x.id)).size })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, 8), [people, around]);
+  const connectors = useMemo(() => {
+    const byId = new Map(people.map((c) => [c.id, c]));
+    return overview(business, today, new Set(byId.keys())).connectors.map((x) => ({ c: byId.get(x.id)!, n: x.knows }));
+  }, [business, people, today]);
 
   /** Dots can be tiny on a phone, so a tap takes the nearest one within a fingertip. */
   function nearest(e: MouseEvent, reach: number): string | null {
@@ -95,9 +102,9 @@ export function Network({ contacts, today, nav, showList }: { contacts: Contact[
       <div className="filters">
         <div className="chips scroll" role="group" aria-label="Show">
           <button className="chip" aria-pressed={side === "all"} onClick={() => setSide("all")}>Everyone</button>
-          {SIDES.map((s) => <button key={s.id} className="chip" aria-pressed={side === s.id} onClick={() => setSide(s.id)}><Mark side={s.id} />{s.label}</button>)}
+          {setup.groups.map((s) => <button key={s.id} className="chip" aria-pressed={side === s.id} onClick={() => setSide(s.id)}><Mark side={s.id} />{s.label}</button>)}
         </div>
-        <div className="selects"><label><span className="sr">Kind of work</span><select value={vertical} onChange={(e) => setVertical(e.target.value as VerticalId | "all")}><option value="all">All kinds of work</option>{VERTICALS.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>
+        <div className="selects">{setup.kinds.length > 0 && <label><span className="sr">Kind of work</span><select value={vertical} onChange={(e) => setVertical(e.target.value)}><option value="all">All kinds of work</option>{setup.kinds.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select></label>}
           <button className="link" onClick={() => showList({ side, vertical })}>See {people.length === 1 ? "this person" : `these ${people.length} people`} as a list</button></div>
       </div>
       <div className="network">

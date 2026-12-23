@@ -20,10 +20,10 @@
   --bad: light-dark(#a3262b, #ffa8a3);
   --bad-bg: light-dark(#f9dedd, #4a2530);
   --focus: light-dark(#2a5fc4, #8fb0ff);
-  --demand: light-dark(#c07f00, #c98a12);
-  --supply: light-dark(#2a5fc4, #4c80e0);
-  --agent: light-dark(#a32a6e, #b24a9a);
-  --vendor: light-dark(#22a57c, #3baa86);
+  --g1: light-dark(#c07f00, #c98a12);
+  --g2: light-dark(#2a5fc4, #4c80e0);
+  --g3: light-dark(#a32a6e, #b24a9a);
+  --g4: light-dark(#22a57c, #3baa86);
   --lift: light-dark(0 1px 2px rgb(23 32 61 / .08), 0 1px 2px rgb(0 0 0 / .4));
   --float: light-dark(0 2px 6px rgb(23 32 61 / .1), 0 2px 8px rgb(0 0 0 / .4)), light-dark(0 16px 40px rgb(23 32 61 / .16), 0 16px 40px rgb(0 0 0 / .5));
   --ease: cubic-bezier(.23, 1, .32, 1);
@@ -49,7 +49,7 @@ h2:focus-visible { outline: none; }
 .icon { width: 1.375rem; height: 1.375rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- group marks ---------- */
-.demand { --side: var(--demand); } .supply { --side: var(--supply); } .agent { --side: var(--agent); } .vendor { --side: var(--vendor); }
+.g1 { --side: var(--g1); } .g2 { --side: var(--g2); } .g3 { --side: var(--g3); } .g4 { --side: var(--g4); }
 .mark { width: .95rem; height: .95rem; flex: none; fill: var(--side); }
 span.mark.none { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; background: var(--well); margin: 0 .125rem; }
 .marks { display: inline-flex; gap: .15rem; flex: none; min-width: 1.1rem; justify-content: center; flex-wrap: wrap; max-width: 2.1rem; }
@@ -119,6 +119,8 @@ textarea { display: block; resize: vertical; line-height: 1.45; }
 .who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who strong { font-weight: 600; }
 .who .muted, .when { font-size: .828rem; }
+.row .hashes { opacity: .75; }
+.hashes { overflow-wrap: anywhere; }
 .when { color: var(--muted); white-space: nowrap; }
 .when.late { color: var(--bad); font-weight: 600; }
 .row .icon-button { color: var(--link); }
@@ -154,7 +156,7 @@ main:has(.bulk) > .rows { margin: 0 0 1rem; } main:has(.bulk) .row { transition:
 /* ---------- the visiting card ---------- */
 .visiting { --side: var(--muted); position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: 11.5rem; padding: 1.25rem 1.35rem 1.15rem; border-radius: .6rem; overflow: hidden;
   background: color-mix(in oklab, var(--side) 13%, var(--raised)); box-shadow: var(--lift); }
-.visiting[data-side="demand"] { --side: var(--demand); } .visiting[data-side="supply"] { --side: var(--supply); } .visiting[data-side="agent"] { --side: var(--agent); } .visiting[data-side="vendor"] { --side: var(--vendor); }
+.visiting[data-side="g1"] { --side: var(--g1); } .visiting[data-side="g2"] { --side: var(--g2); } .visiting[data-side="g3"] { --side: var(--g3); } .visiting[data-side="g4"] { --side: var(--g4); }
 .logo { position: absolute; top: 1.1rem; right: 1.2rem; display: flex; gap: .4rem; } .logo .mark { width: 2.6rem; height: 2.6rem; }
 .visiting h2 { font-size: 1.53rem; line-height: 1.12; font-weight: 620; font-stretch: 108%; letter-spacing: -.01em; overflow-wrap: anywhere; padding-top: 3.25rem; }
 .visiting .numbers { font-size: .99rem; font-variant-numeric: tabular-nums; white-space: pre-wrap; margin-top: .4rem; user-select: text; }
@@ -171,7 +173,7 @@ main:has(.bulk) > .rows { margin: 0 0 1rem; } main:has(.bulk) .row { transition:
 .panel section { margin-top: 1.75rem; }
 .section-head { display: flex; align-items: center; justify-content: space-between; } .section-head .button { background: none; color: var(--link); padding: .25rem .5rem; margin-right: -.5rem; }
 .reach { margin-top: .75rem; } .reach .button { flex: 1; }
-.followup { display: flex; align-items: center; gap: 1rem; margin-top: .75rem; padding: .6rem .6rem .6rem 1rem; border-radius: .75rem; background: color-mix(in oklab, var(--demand) 20%, var(--card)); } .followup p { flex: 1; } .followup .button { background: var(--card); }
+.followup { display: flex; align-items: center; gap: 1rem; margin-top: .75rem; padding: .6rem .6rem .6rem 1rem; border-radius: .75rem; background: color-mix(in oklab, var(--g1) 20%, var(--card)); } .followup p { flex: 1; } .followup .button { background: var(--card); }
 .composer, .subform, .person-form { display: grid; gap: .9rem; }
 .composer { margin-top: 1.5rem; } .subform { margin-top: .6rem; }
 .composer .chip, .subform .chip { min-height: 2.25rem; padding: .15rem .65rem; font-size: .855rem; }

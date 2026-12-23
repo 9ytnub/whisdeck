@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, agenda, daysBetween, findSamePhone, guess, logged, matches, neighbourMap, newContact, phoneKey, place, ringOf, sayDay } from "../src/lib/deck.ts";
+import { addDays, agenda, allTags, applySetup, daysBetween, findSamePhone, guess, logged, matches, neighbourMap, newContact, phoneKey, place, ringOf, sayDay } from "../src/lib/deck.ts";
+import { merge3 } from "../src/lib/merge.ts";
+import { templateFor } from "../src/lib/setup.ts";
 import { mergePeople, repoint, sweep } from "../src/lib/bulk.ts";
 import { FileProblem, backupParts, forCrm, parseBackup, parseCsv, parseRows, parseVcf, planFile, planImport, planRestore, revive, toCsv, toGraph } from "../src/lib/files.ts";
 
+applySetup(templateFor("property"));
 const T = "2026-12-23";
 const toBackup = async (...of: Parameters<typeof backupParts>) => (await Array.fromAsync(backupParts(...of))).join("");
 const say = (date: string, channel: "call" | "note" = "call") => ({ id: date + channel, date, channel, text: "" });
@@ -131,7 +134,7 @@ test("backup: junk is refused in plain words and unknown fields are dropped", ()
   assert.throws(() => planFile("x.json", '{"format":"network-deck/backup","version":9,"contacts":[]}', []), /newer version/);
   assert.throws(() => planFile("x.json", toGraph([]), []), /CRM export/);
   const { contacts: [c], recordings } = parseBackup('{"format":"network-deck/backup","version":1,"recordings":{"a":"data:text/html;base64,PGI+","b":"javascript:1","c":7},"contacts":[{"id":"1","roles":["king","buyer"],"evil":1,"next":{"date":"soon"}},{"name":"no id"},null]}');
-  assert.deepEqual([c!.roles, c!.next, "evil" in c!], [["buyer"], null, false]);
+  assert.deepEqual([c!.roles, c!.next, "evil" in c!], [["king", "buyer"], null, false]);
   assert.equal(recordings.size, 0);
 });
 
@@ -194,4 +197,49 @@ test("dragging over rows: picks both ways, gives back what it leaves, and unpick
   const ids = ["a", "b", "c", "d", "e"], picks = (before: string[], from: number, to: number) => [...sweep(ids, new Set(before), from, to)].sort().join("");
   assert.equal(picks([], 1, 3), "bcd"); assert.equal(picks([], 3, 1), "bcd"); assert.equal(picks([], 2, 2), "c");
   assert.equal(picks(["d", "x"], 1, 2), "bcdx"); assert.equal(picks(["b", "c", "e"], 1, 3), "e");
+});
+
+test("revive keeps roles, kinds and tags it does not know, so a setup that arrives late strips nothing", () => {
+  const c = revive({ id: "1", roles: ["pilot", "x".repeat(41), 7], verticals: ["aviation"], tags: [" VIP ", "vip", ""], jobs: [{ id: "j", vertical: "aviation", title: "Flight" }, { id: "k", title: "No kind" }] })!;
+  assert.deepEqual([c.roles, c.verticals, c.tags, c.jobs.map((j) => j.vertical)], [["pilot"], ["aviation"], ["vip"], ["aviation", ""]]);
+  assert.deepEqual(revive({ id: "old" })!.tags, []);
+  assert.equal(revive({ id: "@setup" }), null);
+});
+
+test("an old network-deck backup opens, and brings the property setup its cards were made with", () => {
+  const plan = planFile("network-deck-backup.json", '{"format":"network-deck/backup","version":1,"contacts":[{"id":"1","name":"A","roles":["buyer"]}]}', []);
+  assert.deepEqual([plan.added[0]!.roles, plan.added[0]!.tags, plan.setup!.roles[0]!.id, plan.setup!.updatedAt], [["buyer"], [], "buyer", 1]);
+});
+
+test("backup: the setup travels inside", async () => {
+  const mine = { ...templateFor("sales"), updatedAt: 7 };
+  assert.deepEqual(planFile("b.json", await toBackup([], new Map(), new Date(), mine), []).setup, mine);
+  assert.equal(planFile("b.json", await toBackup([], new Map()), []).setup, null);
+});
+
+test("tags: both sides' additions and removals meet, and joined cards keep them all", () => {
+  const base = newContact({ id: "a", tags: ["old", "pune"], updatedAt: 1 });
+  assert.deepEqual(merge3(base, { ...base, tags: ["pune", "vip"], updatedAt: 2 }, { ...base, tags: ["old", "pune", "expo"], updatedAt: 3 }).tags.sort(), ["expo", "pune", "vip"]);
+  const before = { ...base, tags: undefined } as unknown as typeof base;
+  assert.deepEqual(merge3(before, { ...base, tags: ["vip"], updatedAt: 2 }, { ...base, tags: [] }).tags, ["vip"], "agreed before there were tags");
+  assert.deepEqual(mergePeople([base, newContact({ id: "b", tags: ["vip", "pune"] })], "a", ["a", "b"]).changed[0]!.tags, ["old", "pune", "vip"]);
+  assert.deepEqual(allTags([base, newContact({ tags: ["pune"] })]).map((t) => [t.id, t.count]), [["pune", 2], ["old", 1]]);
+  assert.ok(matches(base, "pune"));
+});
+
+test("tags: read from a spreadsheet and a phone export, and written back out", () => {
+  const [row] = parseCsv("Name,Phone,Labels\nAsha,98765 43210,* myContacts ::: VIP; Pune\n");
+  assert.deepEqual(row!.tags, ["vip", "pune"]);
+  const [card] = parseVcf("BEGIN:VCARD\nFN:Asha\nTEL:9876543210\nCATEGORIES:VIP,Expo,myContacts\nEND:VCARD");
+  assert.deepEqual(card!.tags, ["vip", "expo"]);
+  const out = toCsv([newContact({ name: "A", phones: ["9876543210"], roles: ["buyer"], tags: ["vip", "expo"] })]);
+  const [back] = parseCsv(out);
+  assert.deepEqual([back!.roles, back!.tags], [["buyer"], ["vip", "expo"]]);
+  assert.deepEqual(planImport([newContact({ phones: ["9876543210"], tags: ["old"] })], [row!]).updated[0]!.tags, ["old", "vip", "pune"]);
+});
+
+test("graph export carries the setup, groups, tags and strength", () => {
+  const g = JSON.parse(toGraph([newContact({ name: "A", roles: ["agent", "gone"], tags: ["vip"], log: [say(T)], jobs: [{ id: "j", vertical: "land", title: "Plot", year: "" }] })], new Date(2026, 11, 23)));
+  assert.deepEqual([g.format, g.version, g.field, g.groups.length, g.roles.length, g.kinds.length], ["whisdeck/graph", 1, "Property dealing", 4, 9, 7]);
+  assert.deepEqual([g.nodes[0].roles, g.nodes[0].groups, g.nodes[0].tags, g.nodes[0].strength, g.work[0].kind], [["agent", "gone"], ["agent"], ["vip"], 70, "land"]);
 });

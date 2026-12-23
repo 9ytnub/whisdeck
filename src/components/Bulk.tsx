@@ -1,17 +1,18 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { mergePeople } from "../lib/bulk.ts";
-import { CHANNELS, ROLES, VERTICALS, addDays, displayName, logged, matches, phoneKey, sayDay, type ChannelId, type Contact, type Day, type LinkKind, type RoleId, type VerticalId } from "../lib/deck.ts";
+import { CHANNELS, addDays, allTags, cleanTags, displayName, labelOf, logged, matches, phoneKey, sayDay, setup, splitTags, type ChannelId, type Contact, type Day, type LinkKind, type RoleId, type VerticalId } from "../lib/deck.ts";
 import { changeMany, contactsNow, put, removeMany, say, takeBack } from "../lib/store.ts";
 import { LATER, WAYS } from "./Card.tsx";
 import { Chips, Icon, toggle } from "./ui.tsx";
 
-type Tool = "roles" | "work" | "follow" | "note" | "connect" | "merge" | "delete";
+type Tool = "roles" | "work" | "tag" | "untag" | "follow" | "note" | "connect" | "merge" | "delete";
 const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
 
 /** What can be done to the people ticked in the list. */
 export function BulkBar({ contacts, picked, hidden, today, onDone }: { contacts: Contact[]; picked: Contact[]; hidden: number; today: Day; onDone: () => void }) {
   const [tool, setTool] = useState<Tool | null>(null);
+  const worn = allTags(picked);
   const n = picked.length, ids = picked.map((c) => c.id), aside = n > 0 && picked.every((c) => c.personal);
   // Messages sit just above this bar, whatever height it has, so they never cover a button.
   const bar = useRef<HTMLDivElement>(null);
@@ -24,7 +25,7 @@ export function BulkBar({ contacts, picked, hidden, today, onDone }: { contacts:
   const done = () => { setTool(null); onDone(); };
 
   /** A chip is on when everyone has it. Pressing it gives it to all, or takes it from all. */
-  function tag<K extends "roles" | "verticals">(key: K, id: Contact[K][number], label: string) {
+  function give<K extends "roles" | "verticals">(key: K, id: Contact[K][number], label: string) {
     const had = picked.every((c) => (c[key] as string[]).includes(id));
     changeMany(ids, (c) => ({ ...c, [key]: had ? (c[key] as string[]).filter((x) => x !== id) : (c[key] as string[]).includes(id) ? c[key] : toggle(c[key] as string[], id as string) }), `${label} ${had ? "removed from" : "added to"} ${people(n)}.`);
   }
@@ -39,8 +40,10 @@ export function BulkBar({ contacts, picked, hidden, today, onDone }: { contacts:
   return (
     <div ref={bar} className="bulk" role="region" aria-label="Actions for selected people">
       {n > 0 && tool && <div className="bulk-tool">
-        {tool === "roles" && <Chips label="Who are they?" options={ROLES} value={shared<RoleId>("roles")} onToggle={(r) => tag("roles", r, ROLES.find((x) => x.id === r)!.label)} />}
-        {tool === "work" && <Chips label="What are they involved in?" options={VERTICALS} value={shared<VerticalId>("verticals")} onToggle={(v) => tag("verticals", v, VERTICALS.find((x) => x.id === v)!.label)} />}
+        {tool === "roles" && <Chips label="Who are they?" options={setup.roles} value={shared<RoleId>("roles")} onToggle={(r) => give("roles", r, labelOf(setup.roles, r))} />}
+        {tool === "work" && <Chips label="What are they involved in?" options={setup.kinds} value={shared<VerticalId>("verticals")} onToggle={(v) => give("verticals", v, labelOf(setup.kinds, v))} />}
+        {tool === "tag" && <AddTag ids={ids} contacts={contacts} close={() => setTool(null)} />}
+        {tool === "untag" && (worn.length ? <Chips label="Remove which tag?" options={worn} value={[]} onToggle={(t) => changeMany(ids, (c) => ({ ...c, tags: c.tags.filter((x) => x !== t) }), `Tag “${t}” removed.`)} /> : <p className="muted">Nobody picked has a tag.</p>)}
         {tool === "follow" && <Follow ids={ids} today={today} close={() => setTool(null)} />}
         {tool === "note" && <Note ids={ids} today={today} close={() => setTool(null)} />}
         {tool === "connect" && <Connect ids={ids} contacts={contacts} close={() => setTool(null)} />}
@@ -51,7 +54,7 @@ export function BulkBar({ contacts, picked, hidden, today, onDone }: { contacts:
       <p className="bulk-count" role="status"><strong>{n ? `${people(n)} selected` : "Tap people to select them"}</strong>{hidden > 0 && <span className="muted"> {hidden} not in this list</span>}</p>
       <div className="chips scroll">
         {aside ? <button className="chip" onClick={() => { changeMany(ids, (c) => ({ ...c, personal: false }), `${people(n)} back in the deck.`); done(); }}>Bring back</button> : <>
-          {button("roles", "Who they are")}{button("work", "Work")}{button("follow", "Follow up")}{button("note", "Note")}{button("connect", "Connect")}
+          {button("roles", "Who they are")}{setup.kinds.length > 0 && button("work", "Work")}{button("tag", "Add a tag")}{button("untag", "Remove a tag", !worn.length)}{button("follow", "Follow up")}{button("note", "Note")}{button("connect", "Connect")}
           <button className="chip" disabled={!n} onClick={() => void copyNumbers()}>Copy numbers</button>
           {button("merge", "Merge", n < 2 || n > 5)}
           <button className="chip" disabled={!n} onClick={() => { changeMany(ids, (c) => ({ ...c, personal: true }), `${people(n)} marked not relevant.`); done(); }}>Not relevant</button></>}
@@ -62,6 +65,22 @@ export function BulkBar({ contacts, picked, hidden, today, onDone }: { contacts:
 }
 
 type Form = { ids: string[]; close: () => void };
+
+function AddTag({ ids, contacts, close }: Form & { contacts: Contact[] }) {
+  const [text, setText] = useState("");
+  const used = allTags(contacts).slice(0, 12);
+  function add(tags: string[]) {
+    if (!tags.length) return;
+    changeMany(ids, (c) => ({ ...c, tags: cleanTags([...c.tags, ...tags]) }), `Tagged ${people(ids.length)}: ${tags.join(", ")}.`); close();
+  }
+  return (
+    <form className="subform" onSubmit={(e) => { e.preventDefault(); add(splitTags(text)); }}>
+      <label className="field"><span>Tag</span><input autoFocus autoComplete="off" autoCapitalize="none" value={text} onChange={(e) => setText(e.target.value)} /></label>
+      {used.length > 0 && <Chips label="Tags you use" options={used} value={[]} onToggle={(t) => add([t])} />}
+      <div className="actions"><button className="button primary">Add tag</button></div>
+    </form>
+  );
+}
 
 function Follow({ ids, today, close }: Form & { today: Day }) {
   const [later, setLater] = useState<(typeof LATER)[number]["id"]>("7"), [day, setDay] = useState(addDays(today, 7)), [why, setWhy] = useState("");
@@ -75,7 +94,7 @@ function Follow({ ids, today, close }: Form & { today: Day }) {
     <form className="subform" onSubmit={save}>
       <Chips label="Speak again" options={LATER} value={[later]} onToggle={setLater} />
       <div className="pair">{later === "pick" && <label className="field"><span>Day</span><input type="date" required min={today} value={day} onChange={(e) => setDay(e.target.value)} /></label>}
-        <label className="field"><span>What for?</span><input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Send new listings" /></label></div>
+        <label className="field"><span>What for?</span><input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Send the details" /></label></div>
       <div className="actions"><button className="button primary">Set follow-up</button><button type="button" className="button" onClick={() => { changeMany(ids, (c) => ({ ...c, next: null }), `Follow-ups cleared for ${people(ids.length)}.`); close(); }}>Clear follow-ups</button></div>
     </form>
   );
@@ -90,7 +109,7 @@ function Note({ ids, today, close }: Form & { today: Day }) {
   return (
     <form className="subform" onSubmit={save}>
       <Chips label="How you spoke" options={CHANNELS} value={[ch]} onToggle={setCh} />
-      <label className="field"><span>What was said?</span><textarea required rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Sent the new Baner listing" /></label>
+      <label className="field"><span>What was said?</span><textarea required rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Sent the details" /></label>
       <div className="actions"><button className="button primary">Save for {people(ids.length)}</button></div>
     </form>
   );

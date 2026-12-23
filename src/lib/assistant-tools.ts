@@ -1,8 +1,11 @@
 // What Claude may do with the deck. Everything here is plain data in, plain data out, so it can be tested without the API.
 import {
-  CHANNELS, LINK_KINDS, ROLES, VERTICALS, agenda, daysBetween, displayName, findSamePhone, isUnsorted, labelOf, lastSpoke, logged, matches, neighbourMap,
+  CHANNELS, LINK_KINDS, agenda, daysBetween, displayName, findSamePhone, isUnsorted, labelOf, lastSpoke, logged, matches, neighbourMap,
   newContact, newId, sayDay, type ChannelId, type Contact, type Day, type LinkKind, type RoleId, type VerticalId,
 } from "./deck.ts";
+import { templateFor } from "./setup.ts";
+
+const { roles: ROLES, kinds: VERTICALS } = templateFor("property");
 
 export type Call = { id: string; name: string; input: Record<string, unknown> };
 

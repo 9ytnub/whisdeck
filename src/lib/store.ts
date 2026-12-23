@@ -1,22 +1,25 @@
 "use client";
 import { useSyncExternalStore } from "react";
 import { repoint } from "./bulk.ts";
-import { toDay, type Contact } from "./deck.ts";
+import { applySetup, toDay, type Contact } from "./deck.ts";
 import { backupParts, revive } from "./files.ts";
 import { merge3, type Synced } from "./merge.ts";
 import { inPhoneApp, saveOnPhone } from "./phone.ts";
+import { reviveSetup, templateFor, type Setup } from "./setup.ts";
 
 type Toast = { text: string; undo?: () => void };
 type State = {
   status: "loading" | "ready" | "failed";
   contacts: Contact[];
+  /** What the deck is for. Null until someone has said. */
+  setup: Setup | null;
   /** Set when a change could not be written to the device. Stays up until that change is stored. */
   saveFailed: boolean;
   backedUpAt: number;
   toast: Toast | null;
 };
 
-const START: State = { status: "loading", contacts: [], saveFailed: false, backedUpAt: 0, toast: null };
+const START: State = { status: "loading", contacts: [], setup: null, saveFailed: false, backedUpAt: 0, toast: null };
 let state = START;
 const listeners = new Set<() => void>();
 const set = (patch: Partial<State>) => { state = { ...state, ...patch }; listeners.forEach((l) => l()); };
@@ -103,10 +106,38 @@ async function readDeck(): Promise<Contact[]> {
   }
 }
 
+/* ---------- the setup ---------- */
+
+function storedSetup(hasPeople: boolean): Setup | null {
+  const saved = readPref("setup");
+  if (saved === null) {
+    // People but no note about a setup: a deck from before setups existed, when every deck was a property deck.
+    // An empty deck gets the note now, so that people brought into it before it is set up are not taken for that.
+    const old = hasPeople ? { ...templateFor("property"), updatedAt: 1 } : null;
+    writePref("setup", old ? JSON.stringify(old) : "");
+    return old;
+  }
+  try { return reviveSetup(JSON.parse(saved)); } catch { return null; }
+}
+
+/** Keep and use a setup as it is, such as one that came from the server. */
+export function takeSetup(s: Setup) {
+  writePref("setup", JSON.stringify(s));
+  applySetup(s);
+  otherTabs?.postMessage("changed");
+  // New objects, so that everything worked out from the cards is worked out again, and sync hears of it.
+  set({ setup: s, contacts: state.contacts.map((c) => ({ ...c })) });
+}
+
+/** The user's change to the setup. The time only goes up, even on a device whose clock is behind, so that the change is sent. */
+export const saveSetup = (s: Setup) => takeSetup({ ...s, updatedAt: Math.max(Date.now(), (state.setup?.updatedAt ?? 0) + 1) });
+
 export async function load() {
   const first = state.status === "loading";
   try {
-    set({ contacts: await readDeck(), status: "ready", backedUpAt: Number(readPref("backed-up-at")) || 0 });
+    const contacts = await readDeck(), mine = storedSetup(contacts.length > 0);
+    applySetup(mine ?? templateFor("general"));
+    set({ contacts, setup: mine, status: "ready", backedUpAt: Number(readPref("backed-up-at")) || 0 });
   } catch (e) {
     console.error("Could not open storage", e);
     set({ status: "failed" });
@@ -115,7 +146,7 @@ export async function load() {
   if (process.env.NODE_ENV === "development" && state.contacts.length === 0 && !readPref("sampled")) {
     const { samplePeople } = await import("../dev/sample.ts");
     // Checked again: in development the page starts twice.
-    if (!readPref("sampled")) { writePref("sampled", "yes"); put(samplePeople(toDay(new Date()))); }
+    if (!readPref("sampled")) { writePref("sampled", "yes"); takeSetup({ ...templateFor("property"), updatedAt: 1 }); put(samplePeople(toDay(new Date()))); }
   }
   if (first) dropUnusedClips(state.contacts).catch((e) => console.error("Could not tidy old recordings", e));
 }
@@ -211,7 +242,7 @@ export async function saveBackup() {
   }
   catch (e) { console.error("Could not read the recordings", e); whole = false; }
   if (MOST_SOUND - room > 20_000_000) say("Making the backup. With this many recordings it takes a while.");
-  const done = await download(`network-deck-backup-${toDay(now)}.json`, backupParts(state.contacts, clips, now), "application/json").catch((e) => { console.error("Could not make the backup", e); return false; });
+  const done = await download(`whisdeck-backup-${toDay(now)}.json`, backupParts(state.contacts, clips, now, state.setup), "application/json").catch((e) => { console.error("Could not make the backup", e); return false; });
   if (!done) return say("The backup was not saved.");
   if (!whole) return say("Backup downloaded without your voice recordings. They could not be read.");
   writePref("backed-up-at", String(now.getTime()));

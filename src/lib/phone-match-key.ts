@@ -27,6 +27,20 @@ export const COUNTRIES: readonly Country[] = [
   { region: "CA", cc: "1", national: 10, trunk: false },
   { region: "GB", cc: "44", national: 10, trunk: true },
   { region: "AU", cc: "61", national: 9, trunk: true },
+  { region: "AE", cc: "971", national: 9, trunk: true },
+  { region: "CH", cc: "41", national: 9, trunk: true },
+  { region: "ES", cc: "34", national: 9, trunk: false },
+  { region: "FR", cc: "33", national: 9, trunk: true },
+  { region: "HK", cc: "852", national: 8, trunk: false },
+  { region: "MX", cc: "52", national: 10, trunk: false },
+  { region: "NG", cc: "234", national: 10, trunk: true },
+  { region: "NL", cc: "31", national: 9, trunk: true },
+  { region: "PL", cc: "48", national: 9, trunk: false },
+  { region: "PT", cc: "351", national: 9, trunk: false },
+  { region: "SA", cc: "966", national: 9, trunk: true },
+  { region: "SG", cc: "65", national: 8, trunk: false },
+  { region: "TR", cc: "90", national: 10, trunk: true },
+  { region: "ZA", cc: "27", national: 9, trunk: true },
 ];
 
 const SEPARATORS = " \t-.()";
@@ -70,7 +84,8 @@ export function normalizePhone(raw: unknown, defaultRegion?: string): PhoneKey |
     return full === null ? null : key(full);
   }
   // No usable region: accept only what unambiguously carries a known country code.
-  const known = COUNTRIES.find((c) => digits.startsWith(c.cc) && digits.length === c.cc.length + c.national);
+  // Ten digits are a local number somewhere far more often than one with a code, such as a US 650 number read as Singapore.
+  const known = digits.length > 10 && COUNTRIES.find((c) => digits.startsWith(c.cc) && digits.length === c.cc.length + c.national);
   return known ? key(digits) : null;
 }
 

@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LOOK_BACK, callId, missingRecordings, pairRecordings, planCalls, strangers, type Call } from "../src/lib/calls.ts";
-import { lastSpoke, newContact, type Contact } from "../src/lib/deck.ts";
+import { applySetup, lastSpoke, newContact, type Contact } from "../src/lib/deck.ts";
 import { revive } from "../src/lib/files.ts";
-import { merge3, outgoing, receive, same, type Row, type Synced } from "../src/lib/merge.ts";
+import { agreed, merge3, outgoing, outgoingSetup, receive, receiveSetup, same, type Row, type Synced } from "../src/lib/merge.ts";
+import { SETUP_ID, templateFor, type Setup } from "../src/lib/setup.ts";
 
+applySetup(templateFor("property"));
 const at = new Date(2026, 11, 20, 16, 30, 5).getTime();
 const call = (over: Partial<Call> = {}): Call => ({ number: "09876543210", name: "", at, seconds: 180, way: "in", ...over });
 const person = (over: Partial<Contact> = {}) => newContact({ name: "Asha", phones: ["+91 98765 43210"], roles: ["buyer"], createdAt: 1, updatedAt: 1, ...over });
@@ -14,7 +16,7 @@ test("calls: land once on the right card, and missed ones are not conversations"
   const asha = person(), mum = person({ name: "Mum", phones: ["9000000001"], personal: true });
   const [once] = planCalls([asha, mum], [call(), call({ at: at + 1e7, seconds: 0 }), call({ number: "9000000001" }), call({ number: "" })], 0, 0);
   assert.equal(once!.log.length, 2);
-  assert.match(once!.log[0]!.text, /^They called at 4:30.pm, 3 min$/i);
+  assert.equal(once!.log[0]!.text, `They called at ${new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}, 3 min`);
   assert.equal(lastSpoke({ ...once!, log: [once!.log[1]!] }), null);
   assert.equal(revive(JSON.parse(JSON.stringify(once)))!.log[1]!.missed, true);
   assert.deepEqual(planCalls([once!], [call()], 0, 0), []);
@@ -115,4 +117,28 @@ test("two devices that imported the same phone book do not double up, and connec
   assert.deepEqual(b.all().map((c) => c.id).sort(), ["a1", "b2"]);
   assert.equal(a.all().find((c) => c.id === "a1")!.about, "Likes gardens");
   assert.equal(a.all().find((c) => c.id === "b2")!.links[0]!.to, "a1");
+});
+
+test("setup: a first meeting takes the server's, then the later edit wins, and it is never deleted", () => {
+  const rows = new Map<string, Row>(); let rev = 0;
+  const device = (field: string, updatedAt: number) => {
+    let mine: Setup = { ...templateFor("property"), field, updatedAt }; const synced = new Map<string, Synced>();
+    const sync = () => { for (let i = 0; i < 2; i++) {
+      const r = receiveSetup(mine, synced, [...rows.values()]); mine = r.take ?? mine; if (r.mark) synced.set(SETUP_ID, r.mark);
+      for (const o of outgoingSetup(mine, synced)) if ((rows.get(o.id)?.rev ?? 0) === o.base) { rows.set(o.id, { id: o.id, rev: ++rev, body: structuredClone(o.body) }); synced.set(o.id, agreed(o, rev)); }
+    } };
+    return { sync, synced, field: () => mine.field, edit: (field: string, updatedAt: number) => { mine = { ...mine, field, updatedAt }; } };
+  };
+  const a = device("A", 100), b = device("B", 999);
+  a.sync(); b.sync(); assert.equal(b.field(), "A", "the server's wins the first time, newer or not");
+  a.edit("A2", 200); b.edit("B2", 300); a.sync(); b.sync(); a.sync();
+  assert.deepEqual([a.field(), b.field()], ["B2", "B2"]);
+  assert.equal(rev, 3, "nothing is sent back and forth");
+
+  const got = receive([], new Map(), [...rows.values()]);
+  assert.deepEqual([got.changed, got.gone, got.marks], [[], [], []], "it never becomes a person");
+  assert.deepEqual(outgoing([], a.synced), []);
+
+  rows.set(SETUP_ID, { id: SETUP_ID, rev: ++rev, body: { groups: "from a newer version" } });
+  a.sync(); assert.deepEqual([a.field(), rev], ["B2", 4], "one that cannot be read is not written over");
 });
