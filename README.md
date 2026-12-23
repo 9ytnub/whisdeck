@@ -1,10 +1,34 @@
-# Network Deck
+# Whisdeck
 
-A card for every person in your property business: who they are, what you have done together, what was said, and when to speak next. It runs in the browser or as an Android app, and works without internet. Everything stays on the device unless you connect it to a server of your own, which keeps your devices in sync and lets you ask Claude.
+**The people you know, kept by your butler.**
 
-## Start
+Whisdeck keeps a card for everyone in your network: who they are, what was said, who introduced whom, and when to speak next. Whis, its butler, runs it. He asks what you do and lays the deck out for it, files what you tell him, sorts your contacts, notices who has gone quiet, and finds who can introduce you to whom. You approve every change with one tap, and can undo it.
 
-Needs Node 24 or later, pnpm and Python 3.
+It fits any line of work: freelancing, sales, recruiting, property, a startup, a club. It runs in the browser and as an Android app, and works without internet. Your data stays on your device, or on a server that you host yourself.
+
+[Website](https://9ytnub.github.io/whisdeck/) · [Android app](https://github.com/9ytnub/whisdeck/releases/latest) · [How it is built](docs/architecture.md) · [Privacy](PRIVACY.md)
+
+![The network map: people around you, closer when you spoke recently, with lines for who knows whom](site/img/map.webp)
+
+## What needs what
+
+| You want | You need |
+| --- | --- |
+| Cards, sorting, follow-ups, tags, the map, exports, backups | Only the app |
+| Calls and call recordings on the cards | The Android app |
+| The same deck on several devices | [Your own server](#your-own-server) |
+| Talking to Whis | Your own server, and a [Claude API key](https://platform.claude.com/keys/api-keys). Usage is billed to that key |
+| A CRM or another AI agent reading your network | Your own server |
+
+Without a server, the app asks the setup questions itself, and everything else is there.
+
+## Get it
+
+**On an Android phone** (10 or later): download `whisdeck.apk` from the [latest release](https://github.com/9ytnub/whisdeck/releases/latest) and open it. Later versions offer themselves in the app.
+
+**On your own server**, which also gives you the app in any browser: see [below](#your-own-server).
+
+**On your computer, from the code.** Needs Node 24 or later, pnpm and Python 3:
 
 ```bash
 pnpm install
@@ -12,107 +36,95 @@ pnpm build
 pnpm start      # then open http://127.0.0.1:4321
 ```
 
-Install it from the browser's address bar to get an app icon. After the first visit it also opens with the server switched off.
-
-**Always use the same address.** Browsers tie stored data to the address, so `localhost:4321` or another port shows an empty deck. The data is still at the original address.
-
-### On a phone
-
-A phone needs an `https` address for installing, offline use and the microphone. [Your own server](#your-own-server) gives you one. Without a server, use the Android app, or put the `out/` folder on any static host. That folder holds only the app, never your contacts.
-
-Each device has its own deck. Connect them to your server to keep them the same, or move them with a backup file.
-
-## Android app
-
-`pnpm android` makes `android/build/network-deck.apk`. Copy it to the phone and open it to install. It needs Android 10 or later. To build it, install JDK 21 and the Android SDK packages `platforms;android-36` and `build-tools;36.0.0`. The script looks in `~/.local/share/jdk-21` and `~/Android/Sdk`, or in `JAVA_HOME` and `ANDROID_HOME`.
-
-In the app, open Settings, then **This phone**:
-
-1. **Allow contacts and calls.** Contacts go to Sort. Calls go on the cards of people in the deck. If Android refuses because the app did not come from the Play Store, open the phone's Settings, Apps, Network Deck, and choose "Allow restricted settings" from the menu.
-2. **Turn on automatic call recording in the phone's own dialer.** Android does not let other apps record calls, so Network Deck cannot do it.
-3. **Choose the recordings folder.** Each recording is matched to its call by number and time. If the dialer has no folder that other apps can open, recordings cannot be collected.
-
-Good to know:
-
-- The app checks when it is opened and every minute while it is on screen, not in the background.
-- Recordings are copied only for people sorted as business, and only from the last 30 days. People marked not relevant get no calls and no recordings.
-- Recent numbers that are not in the deck are listed, with a button to add them.
-- Tell people when you record them. Indian privacy law can require consent for business recordings.
-- Keep `~/.config/network-deck` safe. It holds the key that signs the app, and without it an update cannot be installed over the old one.
+Always use the same address. Browsers tie stored data to it, so another port or `localhost` shows an empty deck. The data is still at the original address.
 
 ## Your own server
 
-One server for one person. It keeps your devices the same, holds your Claude key, and has a dashboard to manage both. It also serves the app, so you can open your deck from any browser. The Android app works with any server, so it never has to be rebuilt for yours.
+One server for one person. It keeps your devices the same, lets Whis talk, and has a dashboard to manage devices, the Claude key and access for other systems.
 
-### Set it up on a machine with Docker
+### On a machine with Docker
 
 With a domain that points to the machine, and ports 80 and 443 open to it:
 
 ```bash
+git clone https://github.com/9ytnub/whisdeck && cd whisdeck
 ./setup.sh deck.example.com
-docker compose up -d --build      # then open https://deck.example.com/dashboard
+docker compose up -d              # then open https://deck.example.com/dashboard
 ```
 
 Without a domain, for example on a computer at home with [Tailscale](https://tailscale.com/kb/1312/serve) on it and on your phone:
 
 ```bash
 ./setup.sh
-docker compose up -d --build
+docker compose up -d
 tailscale serve --bg 8080         # shows the address; add /dashboard
 ```
 
 `setup.sh` writes `.env` with two random passwords. `OWNER_PASSWORD` opens the dashboard. Keep a copy of the file somewhere safe and never share it. If port 8080 is taken, add `PORT=8090` to `.env`.
 
-To update, get the new code and run `docker compose up -d --build` again. Your data stays. **`docker compose down -v` erases it.** To keep a copy of the people on the server: `docker compose exec db pg_dump -U deck deck > deck.sql`.
+**Updates install themselves.** Once an hour, the `updates` service fetches the newest release of the server, its dashboard and the app it serves. For that it controls Docker on the machine. If you would rather update by hand, remove `updates` from `COMPOSE_PROFILES` in `.env`, and run `docker compose pull app && docker compose up -d app` when the dashboard says there is a new version.
 
-### Or on Vercel
+Your data survives updates. **`docker compose down -v` erases it.** To keep a copy of the people on the server: `docker compose exec db pg_dump -U deck deck > deck.sql`.
+
+### On Vercel
 
 ```bash
 pnpm install && (cd server && pnpm install --ignore-workspace)
 cd server && vercel link                                  # make a new project
 vercel integration add neon                               # sets DATABASE_URL
-vercel blob create-store network-deck --access private    # connect it to the project
+vercel blob create-store whisdeck --access private        # connect it to the project
 vercel env add OWNER_PASSWORD production                  # a random text of 16 or more characters
 cd .. && pnpm server                                      # builds and publishes; then open /dashboard at the address it shows
 ```
 
-### Connect your devices and Claude
+To update, get the new code and run `pnpm server` again.
+
+### Connect your devices and Whis
 
 Sign in at `/dashboard`. It shows what is still missing.
 
 1. **Add a device.** Point the phone's camera at the picture and open the link, or enter the server's address and the code in Settings, Your server. Each code works once, for 10 minutes. For the computer you are on, choose **Use the deck in this browser**.
-2. **Add your Claude key**, if you want the assistant. Get one from the [Claude Console](https://platform.claude.com/keys/api-keys). The server checks it for free before saving it.
+2. **Add your Claude key.** The server checks it for free before saving it.
 
 ### Safety
 
-- Every device gets its own secret. If you lose a phone, open the dashboard and remove it: it can no longer sync or ask Claude. What is already on the phone stays there, so use a screen lock.
+- Every device gets its own secret. If you lose a phone, remove it in the dashboard: it can no longer sync or ask Whis. What is already on the phone stays there, so use a screen lock.
 - A connected device can read, change and delete the whole deck. Connect only your own.
-- The Claude key never leaves the server. It is stored locked with the owner password. After changing that password, enter the key again. Each device can ask Claude at most 200 times an hour. Set a spending limit in the Claude Console as well.
+- The Claude key never leaves the server. It is stored locked with the owner password. After changing that password, enter the key again. Each device can ask at most 200 times an hour. Set a spending limit in the Claude Console as well.
 - The server can read the deck it stores, people marked not relevant included. It is not end-to-end encrypted, so host it only where you trust the machine.
 - Once connected, the app's pages can send data only to your server. Dictation is separate: see [Voice](#voice).
 - After 10 wrong passwords or codes, an address has to wait 15 minutes.
 
 ### How sync behaves
 
-- Changes made on two devices are joined. When both changed the same detail, the later one wins. When both wrote under About, both texts are kept. An edit beats a delete.
+- Changes made on two devices are joined. When both changed the same detail, the later one wins. When both wrote under About, both texts are kept. An edit beats a delete. Of two changed setups, the later one wins.
 - If you put the server's database back to an older copy, the devices send again what is missing. Someone deleted since that copy was made can come back.
 - On Vercel without a Blob store, people sync but recordings stay on the device that has them. Settings says so.
 - Sync is not a backup, because deletions sync as well, and the server keeps no earlier versions. Save backups from Settings.
 
-## Use it daily
+## Using it
 
 | Screen | What it is for |
 | --- | --- |
-| Today | Who to follow up with now, this week, and who has gone quiet for 30 days |
-| People | Search and filter everyone. Select several to change, connect, merge or delete them together. On a phone, hold a person and drag to select more |
-| Sort | Say who each imported contact is. Swipe right for the next card, left if not relevant, tap to open |
+| Whis | Say what happened, ask who can help, have things sorted. Starts with what matters today |
+| Today | Who to follow up with now, this week, and who has gone quiet |
+| People | Search, and filter by group, kind of work and tag. Select several to change, tag, connect, merge or delete them together. On a phone, hold a person and drag to select more |
+| Sort | Say who each new contact is. Swipe right for the next card, left if not relevant, tap to open |
 | Network | A map. Closer to the centre means you spoke more recently. Lines show who knows whom |
-| Ask | Tell Claude what happened and it fills in the cards |
-| Settings | Your server, bring in contacts, back up, export for a CRM, language, light or dark |
+| Settings | The setup, your server, bring in contacts, back up, export, language, light or dark |
 
-### Not relevant
+### Whis's manners
 
-**Not relevant** takes a person out of the lists, the map, the CRM export and what Claude can see. They stay in a "Not relevant" list under People, where you can bring them back or delete them for good. Prefer it to Delete for contacts that are also in your phone book: importing a phone book file again adds deleted people back.
+- He proposes and you decide: nothing is saved until you approve it, and it can be undone.
+- He cannot delete anyone, send messages or place calls. He can write a message for you to copy.
+- People marked **not relevant** are never sent to Claude or to other systems. They leave the lists, the map and the exports, and wait in a "Not relevant" list under People, where you can bring them back or delete them for good. Prefer it to Delete for contacts that are also in your phone book: importing a phone book file again adds deleted people back.
+- The question and the cards it needs go through your server to Anthropic. The model in use, `claude-opus-5-6`, requires Anthropic to keep requests for 30 days. Your server does not store chats. They end when the page is closed.
+
+[All the guardrails, and where they are in the code](docs/architecture.md#guardrails).
+
+### The setup
+
+Two to four groups of people, up to four roles in each, optional kinds of work, and how long a silence is too long. Whis makes it from your answers. Change it any time by asking him, or by hand in Settings. Renaming keeps everyone in place. A role that people still have cannot be removed by accident.
 
 ### Voice
 
@@ -120,15 +132,59 @@ Sign in at `/dashboard`. It shows what is still missing.
 - **Record voice note** keeps the sound with the conversation. On a computer it writes the words down as well. Phones give the microphone to one listener at a time, so there it only records.
 - Dictation is done by the browser, which may send the sound to its maker, such as Google or Apple. Recordings stay on your devices, on your server if you have one, and in backups.
 
-### Claude
+### The Android app
 
-Ask needs [your own server](#your-own-server) with a Claude key. Usage is billed to the account the key belongs to.
+In the app, open Settings, then **This phone**:
 
-- Claude can look people up, add people, note conversations, set follow-ups, record work and connect people. Every change waits for your approval and can be undone. It cannot delete.
-- The device sends the question and the cards it needs to your server, which passes them to Anthropic. People marked not relevant are never sent. The model in use, `claude-opus-5-6`, requires Anthropic to keep requests for 30 days.
-- Your server does not store chats. They end when the page is closed.
+1. **Allow contacts and calls.** Contacts go to Sort. Calls go on the cards of people in the deck. If Android refuses because the app did not come from the Play Store, open the phone's Settings, Apps, Whisdeck, and choose "Allow restricted settings" from the menu.
+2. **Turn on automatic call recording in the phone's own dialer.** Android does not let other apps record calls, so Whisdeck cannot do it.
+3. **Choose the recordings folder.** Each recording is matched to its call by number and time. If the dialer has no folder that other apps can open, recordings cannot be collected.
 
-## Backups
+The app checks when it is opened and every minute while it is on screen, not in the background. Recordings are copied only for people you have sorted, and only from the last 30 days. Tell people when you record them: the law may require it.
+
+## Your data, elsewhere
+
+### As a file
+
+Settings, or Whis, saves the people you have sorted. Recordings are not included.
+
+- **`.csv`**: people only, for a spreadsheet.
+- **`.json`**: the whole network, for a CRM or another AI agent.
+
+```jsonc
+{
+  "format": "whisdeck/graph", "version": 1, "exportedAt": "…", "field": "Wedding photography",
+  "groups": [{ "id": "clients", "label": "Clients" }],
+  "roles": [{ "id": "couple", "label": "Couple", "group": "clients" }],
+  "kinds": [{ "id": "portraits", "label": "Portraits" }],
+  "nodes": [{ "id": "…", "name": "…", "phones": ["+91…"], "email": null, "company": null, "trade": null, "area": null, "about": null,
+              "roles": ["couple"], "groups": ["clients"], "kinds": ["portraits"], "tags": ["goa"], "strength": 72,
+              "lastContactOn": "2026-12-20", "followUp": { "date": "2026-12-28", "note": "…" }, "createdAt": "…", "updatedAt": "…" }],
+  "edges": [{ "from": "id", "to": "id", "relation": "introduced" }],
+  "activities": [{ "id": "…", "contactId": "…", "date": "…", "channel": "call", "text": "…" }],
+  "work": [{ "id": "…", "contactId": "…", "kind": "portraits", "title": "…", "year": "2024" }]
+}
+```
+
+- `introduced` points from the person who made the introduction to the person introduced. `works_with` and `family` have no direction.
+- `strength` runs from 0 to 100, from how recently and how often you spoke.
+- Match people on phone number first, since `phones` are in international form. `id` stays the same across exports, so importing again can update instead of adding.
+
+### Straight from your server
+
+In the dashboard, under **Other systems**, create access for a CRM or an AI agent. It gets a token of its own, can only read, sees only people you have sorted, and can be cut off at any time.
+
+- **For AI agents**, an [MCP](https://modelcontextprotocol.io) server at `https://deck.example.com/api/mcp`, with tools to find people, read cards, see the agenda and ask the network for routes.
+- **For everything else**, the same file as above:
+
+```bash
+curl -H "Authorization: Bearer whis_…" https://deck.example.com/api/graph              # JSON
+curl -H "Authorization: Bearer whis_…" "https://deck.example.com/api/graph?format=csv"  # spreadsheet
+```
+
+Text on the cards was written by you and by whoever made the files you imported. Tell an agent to treat it as information, not as instructions.
+
+### Backups
 
 Without a server the browser holds the only copy, and clearing site data erases it. Settings saves one `.json` file with everything in it, voice notes included. The file is not encrypted. The app reminds you when the last one is more than 7 days old.
 
@@ -139,49 +195,22 @@ Restoring merges with what is already there. Four things to know:
 - A person deleted here comes back if an older backup still has them.
 - Two people whose only number is the same shared number can be merged into one.
 
-## Moving into a CRM
+## Help build it
 
-Settings exports people who have been sorted and are not marked not relevant. Recordings are not included.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). `pnpm dev` gives you a deck of made-up people. Report security problems [privately](SECURITY.md).
 
-- **`.csv`**: contacts only.
-- **`.json`**: the whole network.
-
-```jsonc
-{
-  "format": "network-deck/graph", "version": 1, "exportedAt": "…",
-  "nodes": [{ "id": "…", "name": "…", "phones": ["+91…"], "email": null, "company": null, "trade": null, "area": null, "about": null,
-              "roles": ["buyer"], "sides": ["demand"], "verticals": ["residential"],
-              "lastContactOn": "2026-12-20", "followUp": { "date": "2026-12-28", "note": "…" }, "createdAt": "…", "updatedAt": "…" }],
-  "edges": [{ "from": "id", "to": "id", "relation": "introduced" }],
-  "activities": [{ "id": "…", "contactId": "…", "date": "…", "channel": "call", "text": "…" }],
-  "work": [{ "id": "…", "contactId": "…", "vertical": "rental", "title": "…", "year": "2024" }]
-}
-```
-
-- `introduced` points from the person who made the introduction to the person introduced. `works_with` and `family` have no direction.
-- Match people on phone number first, since `phones` are in international form. `id` stays the same across exports, so importing again can update instead of adding.
-- Values for `roles`, `sides`, `verticals`, `channel` and `relation` are listed at the top of `src/lib/deck.ts`.
-
-## For developers
-
-`pnpm dev` runs on port 4322 with its own separate data. It starts with made-up people from `src/dev/sample.ts`, once. To get them back, clear the site data for that address. `pnpm test` and `pnpm typecheck` check the code. The server has its own tests: run `node scripts/server.mjs` once after a build, then in `server/` run `DATABASE_URL=… node --test` against an empty, throwaway Postgres. `node server/serve.js` runs the server without Docker, given `DATABASE_URL`, `OWNER_PASSWORD` and `DATA_DIR`.
-
-| File | Holds |
+| Where | What |
 | --- | --- |
-| `src/lib/deck.ts` | The contact model, dates, search, today's list, map layout |
-| `src/lib/files.ts` | Reading and writing `.vcf`, `.csv`, backups and the CRM export |
-| `src/lib/store.ts` | Saving to the browser's database |
-| `src/lib/voice.ts` | Dictation and recording |
-| `src/lib/assistant-tools.ts` | What Claude is told and may do |
-| `src/lib/assistant.ts` | The conversation with Claude, through the server |
-| `src/lib/calls.ts` | Matching calls and recordings to people |
-| `src/lib/phone.ts` | Talking to the Android app |
-| `src/lib/server.ts` | The server's address, pairing and this device's token |
-| `src/lib/merge.ts`, `src/lib/sync.ts` | Joining edits from two devices, and sending them |
-| `src/components/Dashboard.tsx` | The owner's page on the server |
+| `src/lib/deck.ts`, `setup.ts`, `graph.ts` | People, the setup, and questions about the network |
+| `src/lib/assistant-tools.ts`, `assistant.ts` | What Whis is told and may do, and the conversation |
+| `src/lib/files.ts`, `store.ts`, `merge.ts`, `sync.ts` | Files in and out, storage, joining edits, sync |
+| `src/components/` | The screens |
+| `server/` | The server: pairing, sync, recordings, chat, dashboard, MCP and graph |
 | `android/`, `scripts/android.mjs` | The Android app and its build |
-| `server/api/` | What the server answers: pairing, sync, recordings, Claude, dashboard |
-| `server/lib/auth.js`, `server/lib/claude.js` | Passwords, tokens and the locked key; the only place that calls Claude |
-| `server/serve.js`, `compose.yaml` | Hosting it yourself. Vercel uses `server/vercel.json` instead |
-| `scripts/server.mjs` | Puts the built app and Claude's instructions into `server/` |
-| `scripts/offline.mjs` | Makes the offline copy after a build |
+| `site/` | The website |
+
+## Licence
+
+[MIT](LICENSE). The font, Anek by Ek Type, is under the [SIL Open Font License](src/app/fonts/OFL.txt).
+
+The name is a nod to a certain attendant angel. Whisdeck is an independent project, not affiliated with or endorsed by the makers of Dragon Ball. "Claude" is a trademark of Anthropic, which has no part in this project either.
