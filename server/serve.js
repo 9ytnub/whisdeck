@@ -6,11 +6,13 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import chat from "./api/chat.js";
 import clip from "./api/clip.js";
+import graph from "./api/graph.js";
+import mcp from "./api/mcp.js";
 import owner from "./api/owner.js";
 import pair from "./api/pair.js";
 import sync from "./api/sync.js";
 
-const API = { chat, clip, owner, pair, sync };
+const API = { chat, clip, graph, mcp, owner, pair, sync };
 const METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
 /** The same headers as on Vercel, from the same file. */
@@ -58,5 +60,5 @@ const server = createServer((req, res) => answer(req, res).catch((e) => {
   if (!res.headersSent) res.writeHead(500);
   res.end();
 }));
-server.listen(Number(process.env.PORT ?? 8080), process.env.HOST ?? "127.0.0.1", () => console.log(`Network Deck is running on port ${server.address().port}`));
+server.listen(Number(process.env.PORT ?? 8080), process.env.HOST ?? "127.0.0.1", () => console.log(`Whisdeck is running on port ${server.address().port}`));
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(0));

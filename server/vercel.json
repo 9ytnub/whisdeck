@@ -6,7 +6,7 @@
   "cleanUrls": true,
   "functions": {
     "api/chat.js": { "maxDuration": 300, "supportsCancellation": true },
-    "api/{clip,owner,pair,sync}.js": { "maxDuration": 60 }
+    "api/{clip,graph,mcp,owner,pair,sync}.js": { "maxDuration": 60 }
   },
   "headers": [
     {

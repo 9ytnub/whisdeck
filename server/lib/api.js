@@ -5,6 +5,16 @@ export class Refused extends Error { constructor(status, reason) { super(reason)
 
 export const reply = (body, status = 200) => Response.json(body, { status });
 
+/** Vercel refuses a reply over 4.5 MB unless it goes out in pieces. */
+export function streamed(text, type, status = 200) {
+  const data = Buffer.from(text);
+  let at = 0;
+  return new Response(new ReadableStream({ pull(out) { if (at < data.length) out.enqueue(data.subarray(at, (at += 65_536))); else out.close(); } }), { status, headers: { "Content-Type": type } });
+}
+
+/** A name someone typed, made fit to keep and show. */
+export const nameFrom = (v, otherwise) => String(v ?? "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) || otherwise;
+
 /** The phone app and the deck on another address call these. A device's own token is the only way in, and no cookies are used, so any page may ask. */
 const OPEN = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, content-type", "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE", "Access-Control-Expose-Headers": "X-Parts", "Access-Control-Max-Age": "86400" };
 
