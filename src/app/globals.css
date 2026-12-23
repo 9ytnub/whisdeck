@@ -33,6 +33,8 @@
 :root[data-theme="dark"] { color-scheme: dark; }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; }
+/* Scrollbars follow the theme everywhere: the page, lists, text boxes and the dashboard. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--muted) 45%, transparent) transparent; }
 html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; overscroll-behavior: none; background: var(--bg); }
 body { font: 400 .9rem/1.45 Anek, system-ui, sans-serif; color: var(--ink); overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; border: 0; }
