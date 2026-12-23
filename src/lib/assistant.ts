@@ -209,9 +209,10 @@ async function runTools(calls: Call[], left: () => boolean): Promise<(Result | {
     reply = said.reply;
     if (said.save) {
       const wanted = new Set(good.map((o) => o.id));
+      const first = !deckNow().setup && good.some((o) => calls.find((c) => c.id === o.id)!.name === "set_up_deck");
       const { outcomes, undo } = save(calls.filter((c) => wanted.has(c.id)));
       for (const o of outcomes) results.set(o.id, { content: o.message, is_error: !o.ok });
-      mark({ state: outcomes.some((o) => o.ok) ? "saved" : "declined", lines: outcomes.filter((o) => o.ok).map((o) => o.line), ...(undo ? { undo: () => { const why = undo(); if (!why) { mark({ state: "undone" }); news.push("The user has undone the changes saved earlier in this chat; read a card again before relying on it."); } return why; } } : {}) });
+      mark({ state: outcomes.some((o) => o.ok) ? "saved" : "declined", lines: outcomes.filter((o) => o.ok).map((o) => o.line), ...(undo ? { undo: () => { const why = undo(); if (!why) { mark({ state: "undone" }); news.push("The user has undone the changes saved earlier in this chat; read a card again before relying on it.", ...(first ? ["That was the first setup, so the deck now has a plain general one. Offer to set it up again."] : [])); } return why; } } : {}) });
     } else {
       mark({ state: "declined" });
       for (const o of good) results.set(o.id, { content: "The user did not approve this. Nothing was saved.", is_error: true });

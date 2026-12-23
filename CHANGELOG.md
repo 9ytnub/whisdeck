@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-24
+
+### Fixed
+
+- After you undo the first setup, Whis knows it and offers to set the deck up again.
+
 ## [1.0.0] - 2026-12-24
 
 ### Added
@@ -18,5 +24,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - An Android app that updates itself.
 - A self-hosted server with a dashboard that updates itself.
 
-[Unreleased]: https://github.com/9ytnub/whisdeck/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/9ytnub/whisdeck/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/9ytnub/whisdeck/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/9ytnub/whisdeck/releases/tag/v1.0.0
