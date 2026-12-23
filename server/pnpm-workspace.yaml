@@ -1,0 +1,2 @@
+# Marks this folder as a project of its own, with its own lockfile. Dependabot otherwise uses the one above.
+packages: ["."]
