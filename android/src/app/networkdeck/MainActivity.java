@@ -2,10 +2,15 @@ package app.networkdeck;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
@@ -37,11 +42,18 @@ import android.widget.FrameLayout;
 import java.io.FileOutputStream;
 import java.io.File;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.math.BigInteger;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -54,21 +66,30 @@ import org.json.JSONObject;
 /**
  * Shows the deck, whose files are inside this app, and lets it read the phone's contacts, call history and call recordings.
  * It never records a call: Android does not allow that. The dialer records, and this app reads the folder the user picks.
+ * It also installs new versions of itself. That is the one thing it fetches from the internet on its own, not through the page.
  */
 public class MainActivity extends Activity {
     /** Android reserves this name for files inside an app, so nothing is ever fetched from the internet for it. */
     private static final String HOST = "appassets.androidplatform.net";
     private static final int ASK_PHONE = 1, ASK_MIC = 2, PICK_FOLDER = 3, PICK_FILE = 4, SAVE_FILE = 5, LISTEN = 6;
     private static final String[] PHONE = {Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG};
+    /** Far more than the app weighs. Nothing larger is ever written to the phone for an update. */
+    private static final long LARGEST_APP = 100_000_000;
+    /** The deck that is open, for news of an install, which comes from Android and not from the page. */
+    private static MainActivity shown;
 
     private WebView web;
     private FrameLayout frame;
     private SharedPreferences prefs;
     private ValueCallback<Uri[]> fileWanted;
     private PermissionRequest micWanted;
+    private Intent confirm;
+    private boolean looking;
+    private volatile boolean updating;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        shown = this;
         prefs = getPreferences(MODE_PRIVATE);
         web = new WebView(this);
         web.setBackgroundColor(Color.TRANSPARENT);
@@ -128,7 +149,11 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else moveTaskToBack(true); }
 
-    @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+    @Override protected void onResume() { super.onResume(); looking = true; askToInstall(); }
+
+    @Override protected void onPause() { looking = false; super.onPause(); }
+
+    @Override protected void onDestroy() { if (shown == this) shown = null; web.destroy(); super.onDestroy(); }
 
     /** Tells the page that something it asked for is finished. */
     private void tell(String kind, String value) {
@@ -141,11 +166,29 @@ public class MainActivity extends Activity {
 
     private void open(Intent intent, int code, String kind, String whenMissing) {
         try { startActivityForResult(intent, code); }
-        catch (ActivityNotFoundException e) { Log.w("NetworkDeck", "No app for " + intent.getAction()); tell(kind, whenMissing); }
+        catch (ActivityNotFoundException e) { Log.w("Whisdeck", "No app for " + intent.getAction()); tell(kind, whenMissing); }
     }
 
     /** What the page may ask for. Only the deck's own page is ever loaded here, so only it can call these. */
     private class Bridge {
+        @JavascriptInterface public String version() { return installed().versionName; }
+        @JavascriptInterface public void checkUpdate() {
+            new Thread(() -> {
+                try {
+                    JSONObject latest = latest();
+                    if (latest.getLong("versionCode") > installed().getLongVersionCode()) news("ready", latest.getString("version")); else news("none", null);
+                } catch (IOException | JSONException | RuntimeException e) { Log.w("Whisdeck", "Could not look for a new version", e); news("failed", null); }
+            }).start();
+        }
+        @JavascriptInterface public void installUpdate() {
+            if (updating) return;
+            updating = true;
+            new Thread(() -> {
+                try { install(); }
+                catch (IOException | JSONException | NoSuchAlgorithmException | RuntimeException e) { Log.e("Whisdeck", "Could not install the new version", e); news("failed", null); }
+                finally { updating = false; }
+            }).start();
+        }
         @JavascriptInterface public void allow() { runOnUiThread(() -> requestPermissions(PHONE, ASK_PHONE)); }
         @JavascriptInterface public void pickFolder() { runOnUiThread(() -> open(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER, "folder", "")); }
         @JavascriptInterface public void listen(String language) {
@@ -155,7 +198,7 @@ public class MainActivity extends Activity {
         /** One piece of a file to save. A backup with recordings can be larger than the app's memory, so it goes to a file of the app's own first. */
         @JavascriptInterface public boolean part(String text, boolean first) {
             try (OutputStream out = new FileOutputStream(toSave(), !first)) { out.write(text.getBytes(StandardCharsets.UTF_8)); return true; }
-            catch (IOException e) { Log.e("NetworkDeck", "Could not prepare the file", e); toSave().delete(); return false; }
+            catch (IOException e) { Log.e("Whisdeck", "Could not prepare the file", e); toSave().delete(); return false; }
         }
         @JavascriptInterface public void save(String name) {
             runOnUiThread(() -> {
@@ -192,7 +235,7 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 String how = "saved";
                 try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) { Files.copy(toSave().toPath(), out); }
-                catch (IOException | RuntimeException e) { Log.e("NetworkDeck", "Could not save the file", e); how = "failed"; }
+                catch (IOException | RuntimeException e) { Log.e("Whisdeck", "Could not save the file", e); how = "failed"; }
                 toSave().delete();
                 String said = how;
                 runOnUiThread(() -> tell("save", said));
@@ -224,7 +267,7 @@ public class MainActivity extends Activity {
             String scheme = String.valueOf(u.getScheme());
             if (!scheme.equals("tel") && !scheme.equals("https") && !scheme.equals("mailto")) return true;
             try { startActivity(new Intent(scheme.equals("tel") ? Intent.ACTION_DIAL : scheme.equals("mailto") ? Intent.ACTION_SENDTO : Intent.ACTION_VIEW, u)); }
-            catch (ActivityNotFoundException e) { Log.w("NetworkDeck", "No app opens " + scheme + " links"); }
+            catch (ActivityNotFoundException e) { Log.w("Whisdeck", "No app opens " + scheme + " links"); }
             return true;
         }
 
@@ -236,7 +279,7 @@ public class MainActivity extends Activity {
                 if (path.startsWith("/__phone/")) return phone(path.substring(9), u);
                 return new WebResourceResponse(typeOf(path), "utf-8", getAssets().open("web" + path));
             } catch (IOException | JSONException | RuntimeException e) {
-                Log.w("NetworkDeck", "Could not answer " + path, e);
+                Log.w("Whisdeck", "Could not answer " + path, e);
                 return new WebResourceResponse("text/plain", "utf-8", path.startsWith("/__phone/") ? 500 : 404, "Failed", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
             }
         }
@@ -252,6 +295,102 @@ public class MainActivity extends Activity {
             case "woff2": return "font/woff2";
             case "webmanifest": case "json": return "application/json";
             default: return "text/plain";
+        }
+    }
+
+    /* ---------- new versions ---------- */
+
+    /** What the page hears: ready (with the version), none or failed. */
+    private void news(String state, String version) {
+        String value = "{\"state\":" + JSONObject.quote(state) + (version == null ? "" : ",\"version\":" + JSONObject.quote(version)) + "}";
+        runOnUiThread(() -> tell("update", value));
+    }
+
+    private PackageInfo installed() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0); }
+        catch (PackageManager.NameNotFoundException e) { throw new IllegalStateException(e); }
+    }
+
+    /** One file of the newest release. Only over https, and never more than most bytes. */
+    private void download(String name, long most, OutputStream out) throws IOException {
+        URL url;
+        try { url = new URL(getPackageManager().getApplicationInfo(getPackageName(), PackageManager.GET_META_DATA).metaData.getString("updates") + name); }
+        catch (PackageManager.NameNotFoundException e) { throw new IOException(e); }
+        if (!url.getProtocol().equals("https")) throw new IOException("Updates come over https only");
+        HttpURLConnection c = (HttpURLConnection) url.openConnection();
+        c.setConnectTimeout(15_000);
+        c.setReadTimeout(30_000);
+        try (InputStream in = c.getInputStream()) {
+            byte[] piece = new byte[65536];
+            long got = 0;
+            for (int n; (n = in.read(piece)) >= 0; out.write(piece, 0, n)) if ((got += n) > most) throw new IOException(name + " is too large");
+        } finally { c.disconnect(); }
+    }
+
+    /** update.json, which scripts/android.mjs writes beside each APK. */
+    private JSONObject latest() throws IOException, JSONException {
+        ByteArrayOutputStream text = new ByteArrayOutputStream();
+        download("update.json", 4096, text);
+        return new JSONObject(text.toString("UTF-8"));
+    }
+
+    /** Fetches the new app, checks that it is the file the release describes, and hands it to Android. */
+    private void install() throws IOException, JSONException, NoSuchAlgorithmException {
+        JSONObject latest = latest();
+        if (latest.getLong("versionCode") <= installed().getLongVersionCode()) { news("none", null); return; }
+        File file = new File(getCacheDir(), "whisdeck.apk");
+        try {
+            MessageDigest sum = MessageDigest.getInstance("SHA-256");
+            try (OutputStream out = new DigestOutputStream(new FileOutputStream(file), sum)) { download("whisdeck.apk", Math.min(latest.getLong("size"), LARGEST_APP), out); }
+            if (!String.format("%064x", new BigInteger(1, sum.digest())).equalsIgnoreCase(latest.getString("sha256"))) throw new IOException("Not the file that the release describes");
+            hand(file, latest.getString("version"));
+        } finally { file.delete(); }
+    }
+
+    /** Android installs it only if it is signed with the same key as this app. */
+    private void hand(File file, String version) throws IOException {
+        PackageInstaller installer = getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(getPackageName());
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        int id = installer.createSession(params);
+        try (PackageInstaller.Session session = installer.openSession(id)) {
+            try (OutputStream out = session.openWrite("app", 0, file.length())) {
+                Files.copy(file.toPath(), out);
+                session.fsync(out);
+            }
+            // Android adds how it went to this intent, so it must be mutable. It names its receiver, so nothing else can get it.
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            session.commit(PendingIntent.getBroadcast(this, id, new Intent(this, Installed.class).putExtra("version", version), flags).getIntentSender());
+        } catch (IOException | RuntimeException e) { installer.abandonSession(id); throw e; }
+    }
+
+    /** Android's own question before an install. An app in the background may not open it, so it waits until the deck is looked at. */
+    private void askToInstall() {
+        if (confirm == null || !looking) return;
+        startActivity(confirm);
+        confirm = null;
+    }
+
+    /**
+     * How an install went. It is not exported, so only Android reaches it, through the intent given to it above.
+     * It must never be reached through the activity, which any app can start: that app could then have this one open what it likes.
+     */
+    public static class Installed extends BroadcastReceiver {
+        @Override public void onReceive(Context context, Intent i) {
+            MainActivity deck = shown;
+            int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            if (deck == null || status == PackageInstaller.STATUS_SUCCESS) return;
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (ask == null) return;
+                deck.confirm = ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                deck.askToInstall();
+            } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) deck.news("ready", i.getStringExtra("version"));
+            else {
+                Log.e("Whisdeck", "Android did not install the new version: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+                deck.news("failed", null);
+            }
         }
     }
 

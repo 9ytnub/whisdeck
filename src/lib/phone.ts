@@ -6,9 +6,10 @@ import { newId } from "./deck.ts";
 import { planImport, type Draft } from "./files.ts";
 import { contactsNow, deckNow, put, readPref, update, writePref } from "./store.ts";
 
-type Bridge = { allow(): void; pickFolder(): void; listen(language: string): void; part(text: string, first: boolean): boolean; save(name: string): void };
+// The last three came later, so an app installed before them does not have them.
+type Bridge = { allow(): void; pickFolder(): void; listen(language: string): void; part(text: string, first: boolean): boolean; save(name: string): void; version?(): string; checkUpdate?(): void; installUpdate?(): void };
 type Status = { contacts: boolean; calls: boolean; folder: string };
-const bridge = () => (typeof window === "undefined" ? undefined : (window as Window & { DeckPhone?: Bridge }).DeckPhone);
+export const bridge = () => (typeof window === "undefined" ? undefined : (window as Window & { DeckPhone?: Bridge }).DeckPhone);
 export const inPhoneApp = () => !!bridge();
 
 type State = { status: Status | null; busy: boolean; problem: string; doneAt: number; strangers: Stranger[]; found: number };
