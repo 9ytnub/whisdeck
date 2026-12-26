@@ -1,16 +1,14 @@
 import { Refused, api, bytes, reply } from "../lib/api.js";
 import { device } from "../lib/auth.js";
-import { canKeepFiles, files } from "../lib/files.js";
+import { CLIP_ID, canKeepFiles, clipPart, clipParts, files } from "../lib/files.js";
 
-// Recordings travel in parts, because Vercel refuses requests over 4.5 MB. Each part is one private file: clips/<id>/<part>-<parts>.
-const ID = /^[A-Za-z0-9-]{8,80}$/, MOST = 4_400_000, MOST_PARTS = 200;
+const MOST = 4_400_000, MOST_PARTS = 200;
 
 async function ask(request) {
   await device(request);
   const q = new URL(request.url).searchParams, id = q.get("id") ?? "", part = Number(q.get("part") ?? 0), parts = Number(q.get("parts") ?? MOST_PARTS);
-  if (!ID.test(id) || !Number.isInteger(part) || !Number.isInteger(parts) || part < 0 || part >= parts || parts > MOST_PARTS) throw new Refused(400, "bad request");
-  const kept = async () => (await files.list({ prefix: `clips/${id}/`, limit: 1000 })).blobs.map((b) => b.pathname);
-  return { id, part, parts, kept };
+  if (!CLIP_ID.test(id) || !Number.isInteger(part) || !Number.isInteger(parts) || part < 0 || part >= parts || parts > MOST_PARTS) throw new Refused(400, "bad request");
+  return { id, part, parts };
 }
 
 export default api({
@@ -25,14 +23,13 @@ export default api({
 
   /** One part. The reply says how many there are. Missing or half-uploaded recordings are 404. */
   async GET(request) {
-    const { id, part, kept } = await ask(request), have = await kept(), parts = Number(have[0]?.split("-").at(-1) ?? 0);
-    const file = parts && have.length >= parts && part < parts ? await files.get(`clips/${id}/${part}-${parts}`, { access: "private" }) : null;
-    if (file?.statusCode !== 200) throw new Refused(404, "not found");
-    return new Response(file.stream, { headers: { "Content-Type": file.blob.contentType, "X-Parts": String(parts) } });
+    const { id, part } = await ask(request), file = await clipPart(id, part, await clipParts(id));
+    if (!file) throw new Refused(404, "not found");
+    return new Response(file.stream, { headers: { "Content-Type": file.blob.contentType, "X-Parts": String(file.parts) } });
   },
 
   async DELETE(request) {
-    const have = await (await ask(request)).kept();
+    const have = await clipParts((await ask(request)).id);
     if (have.length) await files.del(have);
     return reply({ ok: true });
   },

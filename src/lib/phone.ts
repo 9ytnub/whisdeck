@@ -41,6 +41,14 @@ export async function saveOnPhone(name: string, parts: Iterable<string> | AsyncI
   return (await done) === "saved";
 }
 
+/** A file that another app shared with Whisdeck, once. null when there is none. Files that are too large or not text come without text. */
+export const takeShared = () => read<{ name: string; text: string | null } | null>("shared");
+export function onShared(l: () => void): () => void {
+  const on = (e: Event) => { if ((e as CustomEvent<{ kind: string }>).detail.kind === "shared") l(); };
+  window.addEventListener("deckphone", on);
+  return () => window.removeEventListener("deckphone", on);
+}
+
 const DAY = 86_400_000;
 /** A file changed this recently may still be growing. It is taken at the next check. */
 const STILL_WRITING = 30_000;

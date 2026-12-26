@@ -10,6 +10,10 @@ services:
     environment:
       OWNER_PASSWORD: ${OWNER_PASSWORD:?run ./setup.sh first}
       DATABASE_URL: postgres://deck:${DB_PASSWORD:?run ./setup.sh first}@db:5432/deck
+      # Optional: writes down recordings. See "Written-down calls" in README.md.
+      TRANSCRIBE_URL: ${TRANSCRIBE_URL:-}
+      TRANSCRIBE_KEY: ${TRANSCRIBE_KEY:-}
+      TRANSCRIBE_MODEL: ${TRANSCRIBE_MODEL:-}
     volumes: [recordings:/data]
     # Only this machine can reach it. Caddy below, or Tailscale, brings it to your phone over https.
     ports: ["127.0.0.1:${PORT:-8080}:8080"]

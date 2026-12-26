@@ -34,9 +34,18 @@ let release, checks = 0;
 const feed = new Promise((ok) => { release = ok; }), realFetch = globalThis.fetch;
 globalThis.fetch = (url, options) => (String(url).endsWith("/update.json") ? (checks++, feed) : realFetch(url, options));
 
+// A stand-in for the service that writes down recordings.
+const heard = []; let scribe = () => [200, { text: " Two shops. " }];
+const writer = createServer(async (q, r) => {
+  const form = await new Response(await Array.fromAsync(q).then(Buffer.concat), { headers: { "content-type": q.headers["content-type"] } }).formData(), file = form.get("file");
+  heard.push({ url: q.url, key: q.headers.authorization, model: form.get("model"), name: file.name, sound: await file.text() });
+  const [status, body] = scribe(); r.writeHead(status, { "content-type": "application/json" }); r.end(JSON.stringify(body));
+});
+await new Promise((ok) => writer.listen(0, "127.0.0.1", ok));
+
 const PASSWORD = "a long owner password";
 Object.assign(process.env, { OWNER_PASSWORD: PASSWORD, DATA_DIR: mkdtempSync(join(tmpdir(), "deck-")), ANTHROPIC_BASE_URL: `http://127.0.0.1:${claude.address().port}` });
-const [sync, clip, chat, pair, owner, graph, mcp] = await Promise.all(["sync", "clip", "chat", "pair", "owner", "graph", "mcp"].map(async (n) => (await import(`../api/${n}.js`)).default));
+const [sync, clip, chat, pair, owner, graph, mcp, transcribe] = await Promise.all(["sync", "clip", "chat", "pair", "owner", "graph", "mcp", "transcribe"].map(async (n) => (await import(`../api/${n}.js`)).default));
 const { SYSTEM, TOOLS, isChange } = await import("../lib/deck/assistant-tools.js");
 const { isNewer } = await import("../lib/updates.js");
 const { query } = await import("../lib/db.js");
@@ -158,6 +167,29 @@ test("recordings: parts go in and come back, half an upload does not", async () 
   for (const q of ["id=../secret&part=0&parts=1", "id=abcdefgh&part=2&parts=2", "id=abcdefgh&part=0&parts=900"]) assert.equal((await go("PUT", q, "x")).status, 400);
   assert.equal((await go("PUT", "id=abcdefgh&part=0&parts=1", "x", "text/html")).status, 400);
   await go("DELETE", "id=abcdefgh"); assert.equal((await go("GET", "id=abcdefgh&part=1")).status, 404);
+});
+
+test("recordings are written down by the owner's own choice of service, and every refusal is plain", async (t) => {
+  const put = (id, part, parts, body) => clip.fetch(new Request(`http://x/api/clip?id=${id}&part=${part}&parts=${parts}`, { method: "PUT", headers: { ...auth, "content-type": "audio/mp4" }, body }));
+  const write = async (id, headers = auth) => read(await transcribe.fetch(request(`transcribe?id=${id}`, "POST", headers)));
+  await put("speech-1", 0, 2, "one ");
+  assert.deepEqual([(await write("speech-1", {})).status, (await write("../secret")).status, (await write("speech-1")).status], [401, 400, 501]);
+  Object.assign(process.env, { TRANSCRIBE_URL: `http://127.0.0.1:${writer.address().port}/v1/`, TRANSCRIBE_KEY: "secret-key", TRANSCRIBE_MODEL: "" });
+  assert.deepEqual([(await write("speech-1")).status, (await write("nothing-1")).status, heard.length], [404, 404, 0], "half an upload is not sent");
+  await put("speech-1", 1, 2, "two");
+  const got = await write("speech-1");
+  assert.deepEqual([got.status, got.text], [200, "Two shops."]);
+  assert.deepEqual(heard, [{ url: "/v1/audio/transcriptions", key: "Bearer secret-key", model: "whisper-1", name: "recording.m4a", sound: "one two" }]);
+
+  const logged = []; t.mock.method(console, "error", (...a) => logged.push(a.join(" ")));
+  for (const [answer, status] of [[[500, { error: "one two secret-key" }], 502], [[401, {}], 502], [[413, {}], 413], [[200, { words: 1 }], 502], [[200, { text: "" }], 200]]) { scribe = () => answer; assert.equal((await write("speech-1")).status, status); }
+  process.env.TRANSCRIBE_URL = "http://127.0.0.1:1"; assert.equal((await write("speech-1")).status, 502);
+  assert.equal(logged.length, 4); assert.ok(!/one two|secret-key/.test(logged.join()));
+
+  for (let i = 0; i < 7; i++) await put("speech-2", i, 7, Buffer.alloc(4_000_000));
+  assert.equal((await write("speech-2")).status, 413);
+  await query("insert into tries select who from tries, generate_series(1, 60) where who like 'transcribe %' limit 60");
+  assert.equal((await write("speech-1")).status, 429);
 });
 
 /* ---------- Claude ---------- */

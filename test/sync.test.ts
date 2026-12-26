@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LOOK_BACK, callId, missingRecordings, pairRecordings, planCalls, strangers, type Call } from "../src/lib/calls.ts";
-import { applySetup, lastSpoke, newContact, type Contact } from "../src/lib/deck.ts";
-import { revive } from "../src/lib/files.ts";
+import { look } from "../src/lib/assistant-tools.ts";
+import { applySetup, lastSpoke, matches, newContact, type Contact } from "../src/lib/deck.ts";
+import { mergeCopies, revive, toCsv, toGraph } from "../src/lib/files.ts";
 import { agreed, merge3, outgoing, outgoingSetup, receive, receiveSetup, same, type Row, type Synced } from "../src/lib/merge.ts";
 import { SETUP_ID, templateFor, type Setup } from "../src/lib/setup.ts";
 
@@ -72,6 +73,23 @@ test("merge: notes written on both sides are both kept, and order changes on one
   const base = person({ id: "a", about: "Tall\nQuiet", phones: ["1", "2"] });
   const out = merge3(base, { ...base, about: "Tall\nLikes gardens", updatedAt: 9 }, { ...base, about: "Tall\nQuiet\nHas two sons", phones: ["2", "1"], updatedAt: 5 });
   assert.equal(out.about, "Tall\nLikes gardens\nHas two sons"); assert.deepEqual(out.phones, ["2", "1"]);
+});
+
+test("transcripts: a device whose app does not know them cannot wipe them, and the server gets them back", () => {
+  const e = { id: "1", date: "2026-12-01", channel: "call" as const, text: "", audio: "clip" }, full = { ...e, transcript: "Two shops" };
+  const base = person({ id: "a", log: [full], updatedAt: 1 }), old = { ...base, area: "Aundh", log: [e], updatedAt: 9 };
+  const { changed } = receive([base], new Map([["a", { id: "a", rev: 1, body: base }]]), [{ id: "a", rev: 2, body: old }]);
+  assert.deepEqual([changed[0]!.area, changed[0]!.log], ["Aundh", [full]]);
+  assert.equal(outgoing(changed, new Map([["a", { id: "a", rev: 2, body: old }]])).length, 1);
+  assert.deepEqual(mergeCopies(base, old).log, [full]);
+  assert.deepEqual(merge3(base, base, { ...old, log: [] }).log, [], "a removed conversation stays removed");
+});
+
+test("transcripts stay out of search, exports and what Whis and other systems read", () => {
+  const c = person({ id: "a", log: [{ id: "1", date: "2026-12-01", channel: "call", text: "Called", audio: "clip", transcript: "zebra" }] });
+  assert.equal(matches(c, "zebra"), false);
+  const read = look({ id: "x", name: "read_cards", input: { person_ids: ["a"] } }, [c], "2026-12-02");
+  for (const out of [toGraph([c]), toCsv([c]), JSON.stringify(read)]) { assert.ok(out.includes(c.name)); assert.ok(!out.includes("zebra")); }
 });
 
 test("undo takes back its own change and leaves what came later", () => {

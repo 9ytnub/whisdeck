@@ -112,6 +112,24 @@ export async function clipFor(id: string): Promise<Blob | null> {
   return clip;
 }
 
+/** Has the server write down what is said in a recording. Each time costs the owner money or computing time, so it only happens when asked. */
+export async function writeDown(id: string): Promise<{ text: string } | { problem: string }> {
+  try {
+    const r = await call(`transcribe?id=${id}`, { method: "POST", signal: AbortSignal.timeout(300_000) });
+    if (r.ok) { const { text } = (await r.json()) as { text: string }; return text ? { text } : { problem: "No words were heard in this recording." }; }
+    return { problem: ({
+      404: "Your server does not have this recording yet. Wait for the next sync, then try again.",
+      413: "This recording is too large to write down. The limit is 25 MB.",
+      429: "This device has asked very often in the last hour. Try again later.",
+      501: "Your server is not set up to write down recordings. Its README says how, under Written-down calls.",
+    } as Record<number, string>)[r.status] ?? "The recording could not be written down. Your server's log says why." };
+  } catch (e) {
+    if (e instanceof NotConnected) { lostServer(); return { problem: "Your server no longer accepts this device. Connect it again in Settings." }; }
+    console.warn("The recording was not written down", e);
+    return { problem: navigator.onLine ? "Your server did not answer in time. Try again in a minute." : "No internet. Connect to it, then try again." };
+  }
+}
+
 /** Something changed while a sync was running, so one more is needed. */
 let again = false;
 

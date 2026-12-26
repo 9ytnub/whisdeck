@@ -34,8 +34,8 @@ export type LinkKind = (typeof LINK_KINDS)[number]["id"];
 /** A calendar day in the user's own timezone, "YYYY-MM-DD". Sorts as text. */
 export type Day = string;
 
-/** audio is the id of a recording kept in the device's audio store. missed: a call nobody answered, so not a conversation. */
-export type LogEntry = { id: string; date: Day; channel: ChannelId; text: string; audio?: string; missed?: true };
+/** audio is the id of a recording kept in the device's audio store. transcript: what was said in it; like the sound, it stays out of search, exports and other systems. missed: a call nobody answered, so not a conversation. */
+export type LogEntry = { id: string; date: Day; channel: ChannelId; text: string; audio?: string; transcript?: string; missed?: true };
 export type Job = { id: string; vertical: VerticalId; title: string; year: string };
 export type Link = { to: string; kind: LinkKind };
 

@@ -2,13 +2,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CHANNELS, LINK_KINDS, addDays, allTags, displayName, findSamePhone, isUnsorted, labelOf, logged, matches, neighbourMap, newContact, newId, sayDay, setup, splitTags,
-  type ChannelId, type Contact, type Day, type LinkKind, type VerticalId,
+  type ChannelId, type Contact, type Day, type LinkKind, type LogEntry, type VerticalId,
 } from "../lib/deck.ts";
-import type { Nav } from "../lib/nav.ts";
+import { bringIn } from "../lib/assistant.ts";
+import { useNav, type Nav } from "../lib/nav.ts";
 import { merge3 } from "../lib/merge.ts";
 import { changeMany, put, removeMany, say, update } from "../lib/store.ts";
+import { useSync, writeDown } from "../lib/sync.ts";
 import { oneListener, useDictation, useRecorder } from "../lib/voice.ts";
 import { Chips, Icon, Reach, VisitingCard, toggle } from "./ui.tsx";
+import { BringInChat } from "./WhatsApp.tsx";
 import { Clock, Listening, Player, SavedClip } from "./Voice.tsx";
 
 type Props = { contacts: Contact[]; today: Day; nav: Nav };
@@ -36,6 +39,7 @@ export function CardPanel({ contacts, today, nav }: Props) {
           {contact.personal && <span>Not relevant</span>}{isUnsorted(contact) && <button className="link" onClick={() => setEditing(true)}>Say who this is</button>}</p>
       </VisitingCard>
       <div className="actions reach"><Reach contact={contact} labels onReach={(ch) => nav.openCard(contact.id, ch)} /></div>
+      {!contact.personal && <BringInChat contact={contact} nav={nav} />}
       {contact.next && <div className="followup"><p><strong>Follow up {sayDay(contact.next.date, today)}</strong>{contact.next.note && ` ${contact.next.note}`}</p>
         <button className="button" onClick={() => changeMany([contact.id], (c) => ({ ...c, next: null }), "Follow-up marked done.")}>Done</button></div>}
       <Composer key={contact.id} contact={contact} today={today} channel={nav.log} />
@@ -123,12 +127,43 @@ function History({ contact, today }: { contact: Contact; today: Day }) {
       {log.length === 0 && <p className="none-yet">No conversations yet. The first one you save will show here.</p>}
       <ol className="history">
         {(all ? log : log.slice(0, 6)).map((e) => (
-          <li key={e.id}><p className="muted"><strong>{labelOf(CHANNELS, e.channel)}</strong> <time dateTime={e.date} title={e.date}>{sayDay(e.date, today)}</time></p>{e.text && <p className="prose">{e.text}</p>}{e.audio && <SavedClip id={e.audio} call={e.id.startsWith("call-")} />}
+          <li key={e.id}><p className="muted"><strong>{labelOf(CHANNELS, e.channel)}</strong> <time dateTime={e.date} title={e.date}>{sayDay(e.date, today)}</time></p>{e.text && <p className="prose">{e.text}</p>}{e.audio && <SavedClip id={e.audio} call={e.id.startsWith("call-")} />}{e.audio && <Transcript contact={contact} entry={e} />}
             <button className="icon-button small" aria-label={`Remove this ${labelOf(CHANNELS, e.channel)} entry`} onClick={() => changeMany([contact.id], (c) => ({ ...c, log: c.log.filter((x) => x.id !== e.id) }), "Entry removed.")}><Icon name="close" /></button></li>
         ))}
       </ol>
       {!all && log.length > 6 && <button className="link" onClick={() => setAll(true)}>Show all {log.length}</button>}
     </section>
+  );
+}
+
+/** What was said in a recording. Nothing about someone marked not relevant is sent anywhere, so for them there are no buttons. */
+function Transcript({ contact, entry }: { contact: Contact; entry: LogEntry }) {
+  const server = useSync(), nav = useNav();
+  const [busy, setBusy] = useState(false), [written, setWritten] = useState(false), [problem, setProblem] = useState("");
+  async function write() {
+    setBusy(true); setProblem("");
+    const got = await writeDown(entry.audio!);
+    setBusy(false);
+    if ("problem" in got) return setProblem(got.problem);
+    setWritten(true);
+    update(contact.id, (c) => ({ ...c, log: c.log.map((e) => (e.id === entry.id ? { ...e, transcript: got.text } : e)) }));
+  }
+  function sort() {
+    if (bringIn(contact.id, `${labelOf(CHANNELS, entry.channel)} on ${entry.date}`, entry.transcript!)) nav.show("ask");
+    else say("Whis is still busy with something else. Try again when he is done.");
+  }
+  if (entry.transcript) return (
+    <>
+      <details open={written}><summary className="link">What was said</summary><p className="prose">{entry.transcript}</p></details>
+      {server.claude && !contact.personal && <button className="button clip" onClick={sort}>Sort with Whis</button>}
+    </>
+  );
+  if (!server.on || contact.personal) return null;
+  return (
+    <>
+      <button className="button clip" disabled={busy} onClick={() => void write()}><Icon name="edit" />{busy ? "Writing it down…" : "Write down"}</button>
+      {problem && <p className="error" role="alert">{problem}</p>}
+    </>
   );
 }
 

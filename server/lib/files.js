@@ -21,4 +21,12 @@ const folder = {
 
 /** Tests put a stand-in here. */
 export const files = dir ? { ...folder } : { put: blob.put, get: blob.get, list: blob.list, del: blob.del };
+/** Recordings travel in parts, because Vercel refuses requests over 4.5 MB. Each part is one private file: clips/<id>/<part>-<parts>. */
+export const CLIP_ID = /^[A-Za-z0-9-]{8,80}$/;
+export const clipParts = async (id) => (await files.list({ prefix: `clips/${id}/`, limit: 1000 })).blobs.map((b) => b.pathname);
+/** One part, or null when the recording is missing or only half uploaded. */
+export async function clipPart(id, part, have) {
+  const parts = Number(have[0]?.split("-").at(-1) ?? 0), file = parts && have.length >= parts && part < parts ? await files.get(`clips/${id}/${part}-${parts}`, { access: "private" }) : null;
+  return file?.statusCode === 200 ? { ...file, parts } : null;
+}
 export const canKeepFiles = () => !!(dir || process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN);

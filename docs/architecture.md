@@ -55,6 +55,7 @@ Each rule is enforced in code, not only asked for in the instructions.
 | A setup cannot drop a role that people still have | `problemWith` |
 | At most 50 people change in one step, and 16 steps answer one question | `src/lib/assistant-tools.ts`, `src/lib/assistant.ts` |
 | A device can ask at most 200 times an hour | `server/api/chat.js` |
+| A recording is written down only when someone asks, at most 60 times an hour for a device, and never for people marked not relevant | `server/api/transcribe.js`, `Transcript` in `src/components/Card.tsx` |
 | Other systems can only read, with a token of their own that can be taken back | `server/lib/agents.js` |
 
 ## Updates

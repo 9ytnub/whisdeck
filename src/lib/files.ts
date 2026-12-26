@@ -239,7 +239,7 @@ export function revive(v: unknown): Contact | null {
     id: str(o.id), name: str(o.name), phones: Array.isArray(o.phones) ? o.phones.map(str).filter(Boolean) : [],
     email: str(o.email), company: str(o.company), trade: str(o.trade), area: str(o.area), about: str(o.about),
     roles: ids(o.roles), verticals: ids(o.verticals), tags: Array.isArray(o.tags) ? cleanTags(o.tags.map(str)) : [],
-    log: list(o.log).flatMap((e): LogEntry[] => (str(e.id) && isDay(e.date) ? [{ id: str(e.id), date: e.date, channel: oneOf(CHANNELS, e.channel) ?? "note", text: str(e.text), ...(str(e.audio) ? { audio: str(e.audio) } : {}), ...(e.missed === true ? { missed: true as const } : {}) }] : [])),
+    log: list(o.log).flatMap((e): LogEntry[] => (str(e.id) && isDay(e.date) ? [{ id: str(e.id), date: e.date, channel: oneOf(CHANNELS, e.channel) ?? "note", text: str(e.text), ...(str(e.audio) ? { audio: str(e.audio) } : {}), ...(str(e.transcript) ? { transcript: str(e.transcript) } : {}), ...(e.missed === true ? { missed: true as const } : {}) }] : [])),
     jobs: list(o.jobs).flatMap((j): Job[] => (str(j.id) ? [{ id: str(j.id), vertical: shortId(j.vertical), title: str(j.title), year: str(j.year) }] : [])),
     links: list(o.links).flatMap((l): Link[] => { const kind = oneOf(LINK_KINDS, l.kind); return str(l.to) && kind ? [{ to: str(l.to), kind }] : []; }),
     next: next && isDay(next.date) ? { date: next.date, note: str(next.note) } : null,
@@ -279,13 +279,19 @@ async function toDataUrl(blob: Blob): Promise<string> {
 
 const union = <T,>(a: T[], b: T[], key: (x: T) => string): T[] => [...new Map([...a, ...b].map((x) => [key(x), x])).values()];
 
+/** An app from before transcripts sends cards back without them, so a missing one means "unknown", never "removed". */
+export function keepTranscripts(log: LogEntry[], ...copies: LogEntry[][]): LogEntry[] {
+  const said = new Map(copies.flat().flatMap((e) => (e.transcript ? [[e.id, e.transcript] as const] : [])));
+  return log.map((e) => { const transcript = e.transcript ?? said.get(e.id); return transcript === e.transcript ? e : { ...e, transcript }; });
+}
+
 /** The later edit wins for plain fields. Conversations, work and connections from both sides are kept. */
 export function mergeCopies(mine: Contact, theirs: Contact): Contact {
   const [older, newer] = theirs.updatedAt > mine.updatedAt ? [mine, theirs] : [theirs, mine];
   return {
     ...newer, id: mine.id, createdAt: Math.min(mine.createdAt, theirs.createdAt), phones: addPhones(newer.phones, older.phones),
     tags: cleanTags([...older.tags, ...newer.tags]),
-    log: union(older.log, newer.log, (e) => e.id), jobs: union(older.jobs, newer.jobs, (j) => j.id),
+    log: keepTranscripts(union(older.log, newer.log, (e) => e.id), older.log), jobs: union(older.jobs, newer.jobs, (j) => j.id),
     links: union(older.links, newer.links, (l) => `${l.to} ${l.kind}`),
   };
 }

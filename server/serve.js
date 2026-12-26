@@ -11,8 +11,9 @@ import mcp from "./api/mcp.js";
 import owner from "./api/owner.js";
 import pair from "./api/pair.js";
 import sync from "./api/sync.js";
+import transcribe from "./api/transcribe.js";
 
-const API = { chat, clip, graph, mcp, owner, pair, sync };
+const API = { chat, clip, graph, mcp, owner, pair, sync, transcribe };
 const METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
 /** The same headers as on Vercel, from the same file. */

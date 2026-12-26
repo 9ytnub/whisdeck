@@ -132,6 +132,30 @@ Two to four groups of people, up to four roles in each, optional kinds of work, 
 - **Record voice note** keeps the sound with the conversation. On a computer it writes the words down as well. Phones give the microphone to one listener at a time, so there it only records.
 - Dictation is done by the browser, which may send the sound to its maker, such as Google or Apple. Recordings stay on your devices, on your server if you have one, and in backups.
 
+### WhatsApp chats
+
+Whis can read a chat and propose what belongs on the card. You approve it before it is saved, and the messages themselves are not kept.
+
+- **In the Android app:** in WhatsApp, open the chat, then its menu, More, Export chat, without media. Choose Whisdeck. It finds the card by name or number, or asks whose chat it is.
+- **In a browser:** export the chat in the same way, open the card, choose **Bring in WhatsApp chat**, and pick the `.txt` file.
+
+Share the chat again later and Whis reads only what is new. Each device remembers this for itself. Very long chats are read from the newest message back, and group chats cannot be brought in. WhatsApp offers no way to do this by itself, and refuses to export a chat that has Advanced chat privacy turned on.
+
+### Written-down calls
+
+A recording on a card, voice note or call, gets a **Write down** button once your server knows a speech-to-text service. Claude cannot listen to sound, so this is a separate one, of your choice: OpenAI, or one you run yourself that answers the same way (`/audio/transcriptions`). Set these where the server runs, in `.env` with Docker or with `vercel env add` on Vercel:
+
+| Setting | What it is |
+| --- | --- |
+| `TRANSCRIBE_URL` | The address up to and including the version, such as `https://api.openai.com/v1` |
+| `TRANSCRIBE_KEY` | Its key. Leave it out if yours needs none |
+| `TRANSCRIBE_MODEL` | The model. Without it, `whisper-1` |
+
+- Nothing is written down by itself, because the service may charge for it. Each device can ask at most 60 times an hour.
+- A recording can be up to 25 MB, and has to be on your server first. Some services do not take every kind of sound that phones record.
+- The words stay with the recording: on your devices, on your server and in backups. Search, exports and other systems do not see them.
+- Update the app on every device. An older one leaves the words out of backups it makes.
+
 ### The Android app
 
 In the app, open Settings, then **This phone**:
@@ -146,7 +170,7 @@ The app checks when it is opened and every minute while it is on screen, not in 
 
 ### As a file
 
-Settings, or Whis, saves the people you have sorted. Recordings are not included.
+Settings, or Whis, saves the people you have sorted. Recordings and what was said in them are not included.
 
 - **`.csv`**: people only, for a spreadsheet.
 - **`.json`**: the whole network, for a CRM or another AI agent.

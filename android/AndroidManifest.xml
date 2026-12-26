@@ -26,6 +26,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="networkdeck" android:host="pair" />
             </intent-filter>
+            <!-- WhatsApp's "Export chat" shares one text file, sometimes in a zip or as a list. -->
+            <intent-filter android:label="Whisdeck">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="application/zip" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

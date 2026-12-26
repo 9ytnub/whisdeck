@@ -89,10 +89,16 @@ function Signed({ status, setStatus, run, refresh }: { status: Inside; setStatus
           <Step done={claude.state === "ready"}>{claude.state === "ready" ? "Whis has a Claude API key." : "Add your Claude API key below, if you want Whis."}</Step>
           <Step done={devices.length > 0}>{devices.length > 0 ? "A device is connected." : "Add your phone and your computer below."}</Step>
         </ul></section>}
-      <Devices devices={devices} people={people} setStatus={setStatus} run={run} refresh={refresh} />
-      <ClaudeKey claude={claude} setStatus={setStatus} run={run} />
-      <Systems agents={agents} setStatus={setStatus} run={run} />
-      <Version version={version} latest={latest} />
+      <div className="columns">
+        <div>
+          <Devices devices={devices} people={people} setStatus={setStatus} run={run} refresh={refresh} />
+          <ClaudeKey claude={claude} setStatus={setStatus} run={run} />
+        </div>
+        <div>
+          <Systems agents={agents} setStatus={setStatus} run={run} />
+          <Version version={version} latest={latest} />
+        </div>
+      </div>
     </>
   );
 }

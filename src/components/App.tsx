@@ -15,6 +15,7 @@ import { Settings } from "./Settings.tsx";
 import { Sort } from "./Sort.tsx";
 import { UpdateNotice } from "./Update.tsx";
 import { NO_FILTER, People, Today, type Filter } from "./Views.tsx";
+import { SharedChat, useSharedChat } from "./WhatsApp.tsx";
 import { Icon } from "./ui.tsx";
 
 const TABS: { id: View; label: string }[] = [{ id: "ask", label: "Whis" }, { id: "today", label: "Today" }, { id: "people", label: "People" }, { id: "sort", label: "Sort" }, { id: "network", label: "Network" }, { id: "settings", label: "Settings" }];
@@ -25,6 +26,7 @@ export function App() {
   const today = useToday();
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const main = useRef<HTMLElement>(null);
+  const { arrived, drop } = useSharedChat(status === "ready", nav);
 
   useEffect(() => {
     const stops: (() => void)[] = [];
@@ -63,6 +65,7 @@ export function App() {
         {saveFailed && <div className="notice alarm" role="alert"><span><strong>Your last change is not saved on this device.</strong> The storage may be full. Save a backup now so nothing is lost.</span><button className="button" onClick={saveBackup}>Save a backup</button></div>}
         {status === "failed" ? <div className="empty"><p>This browser is not letting Whisdeck store anything. Leave private browsing, or allow site data for this page, then reload.</p><div className="actions"><button className="button primary" onClick={() => window.location.reload()}>Reload</button></div></div>
           : status === "loading" ? <p className="none-yet">Opening your deck…</p>
+          : arrived && nav.view === "ask" ? <SharedChat key={arrived.chat?.title ?? ""} arrived={arrived} drop={drop} contacts={contacts} nav={nav} />
           : nav.view === "today" ? <Today {...shared} />
           : nav.view === "people" ? <People {...shared} filter={filter} setFilter={setFilter} />
           : nav.view === "sort" ? <Sort contacts={contacts} nav={nav} />

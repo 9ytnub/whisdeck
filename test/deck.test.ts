@@ -88,7 +88,7 @@ test("import: two people on one office line stay two people", () => {
 });
 
 test("backup: restoring into an empty deck gives back exactly what was saved", async () => {
-  const a = newContact({ name: "A", phones: ["02223456789"], roles: ["buyer"], log: [{ ...say(T), audio: "clip" }], jobs: [{ id: "j", vertical: "land", title: "Plot", year: "2024" }], next: { date: T, note: "n" } });
+  const a = newContact({ name: "A", phones: ["02223456789"], roles: ["buyer"], log: [{ ...say(T), audio: "clip", transcript: "Two shops, by May" }], jobs: [{ id: "j", vertical: "land", title: "Plot", year: "2024" }], next: { date: T, note: "n" } });
   const b = newContact({ name: "B", phones: ["02223456789"], personal: true, links: [{ to: a.id, kind: "introduced_by" }] });
   const sound = new Uint8Array(100_000).map((_, i) => i % 256), file = await toBackup([a, b], new Map([["clip", new Blob([sound], { type: "audio/webm;codecs=opus" })]]));
   const plan = planFile("b.json", file, []);

@@ -24,6 +24,7 @@ import android.provider.ContactsContract;
 import android.provider.ContactsContract.CommonDataKinds;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import android.provider.OpenableColumns;
 import android.speech.RecognizerIntent;
 import android.util.Log;
 import android.view.View;
@@ -59,6 +60,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -75,6 +80,8 @@ public class MainActivity extends Activity {
     private static final String[] PHONE = {Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG};
     /** Far more than the app weighs. Nothing larger is ever written to the phone for an update. */
     private static final long LARGEST_APP = 100_000_000;
+    /** Years of messages without photos. */
+    private static final int LARGEST_TEXT = 20_000_000;
     /** The deck that is open, for news of an install, which comes from Android and not from the page. */
     private static MainActivity shown;
 
@@ -86,6 +93,8 @@ public class MainActivity extends Activity {
     private Intent confirm;
     private boolean looking;
     private volatile boolean updating;
+    /** Files another app has shared, until the page asks for them. */
+    private final AtomicReference<List<Uri>> shared = new AtomicReference<>();
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -117,6 +126,7 @@ public class MainActivity extends Activity {
         paint();
         // After Android has cleared the app from memory it starts it with the first link again, which is long used by then.
         String link = state == null ? pairing(getIntent()) : null;
+        if (state == null) takeShare(getIntent());
         web.loadUrl("https://" + HOST + "/" + (link == null ? "" : link));
     }
 
@@ -133,6 +143,20 @@ public class MainActivity extends Activity {
         super.onNewIntent(i);
         String link = pairing(i);
         if (link != null) web.loadUrl("https://" + HOST + "/" + link);
+        if (takeShare(i)) tell("shared", "");
+    }
+
+    /** The page is told, or asks when it opens. Only then is a file read. */
+    private boolean takeShare(Intent i) {
+        boolean one = Intent.ACTION_SEND.equals(i.getAction());
+        if ((!one && !Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false;
+        List<Uri> files = new ArrayList<>();
+        if (one) { Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM); if (u != null) files.add(u); }
+        else { ArrayList<Uri> all = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM); if (all != null) files.addAll(all); }
+        // Only what the other app hands over. A path into this app's own files would let it read the deck.
+        files.removeIf((u) -> u == null || !"content".equals(u.getScheme()));
+        shared.set(files);
+        return true;
     }
 
     /** Colours behind the status bar. Same values as PAGE in src/lib/theme.ts. */
@@ -402,6 +426,7 @@ public class MainActivity extends Activity {
             case "status": return json(new JSONObject().put("contacts", has(PHONE[0])).put("calls", has(PHONE[1])).put("folder", folderName(folder)));
             case "contacts": return json(contacts());
             case "calls": return json(calls());
+            case "shared": return json(shared());
             case "recordings": return json(recordings(Uri.parse(folder)));
             case "recording": {
                 Uri file = Uri.parse(u.getQueryParameter("uri"));
@@ -440,6 +465,37 @@ public class MainActivity extends Activity {
             }
         }
         return new JSONArray(people.values());
+    }
+
+    /** The first text file among those shared, also inside a zip. Photos and voice messages that come along are left alone. */
+    private Object shared() throws JSONException {
+        List<Uri> files = shared.getAndSet(null);
+        if (files == null) return JSONObject.NULL;
+        String name = "", text = null;
+        for (Uri u : files) {
+            String called = "";
+            try (Cursor c = getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) { if (c != null && c.moveToFirst()) called = text(c, 0); }
+            catch (RuntimeException e) { Log.w("Whisdeck", "A shared file has no name", e); }
+            String type = String.valueOf(getContentResolver().getType(u)), low = called.toLowerCase(Locale.ROOT);
+            boolean zip = low.endsWith(".zip") || type.equals("application/zip");
+            if (!zip && !low.endsWith(".txt") && !type.startsWith("text/")) continue;
+            name = called;
+            try (InputStream in = getContentResolver().openInputStream(u)) {
+                if (in == null) continue;
+                if (!zip) { text = words(in); break; }
+                ZipInputStream inside = new ZipInputStream(in);
+                for (ZipEntry e; text == null && (e = inside.getNextEntry()) != null;) if (e.getName().toLowerCase(Locale.ROOT).endsWith(".txt")) text = words(inside);
+                if (text != null) break;
+            } catch (IOException | RuntimeException e) { Log.w("Whisdeck", "Could not read a shared file", e); }
+        }
+        return new JSONObject().put("name", name).put("text", text == null ? JSONObject.NULL : text);
+    }
+
+    private static String words(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] piece = new byte[65536];
+        for (int n; (n = in.read(piece)) >= 0; out.write(piece, 0, n)) if (out.size() + n > LARGEST_TEXT) throw new IOException("Too large");
+        return out.toString("UTF-8");
     }
 
     private static void first(JSONObject p, String key, String value) throws JSONException { if (p.getString(key).isEmpty()) p.put(key, value); }

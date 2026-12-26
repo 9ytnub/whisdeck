@@ -1,6 +1,6 @@
 // Joins edits made to one person on two devices. Pure, so it can be tested without a server.
 import type { Contact } from "./deck.ts";
-import { joinCards, revive, samePerson } from "./files.ts";
+import { joinCards, keepTranscripts, revive, samePerson } from "./files.ts";
 import { SETUP_ID, reviveSetup, type Setup } from "./setup.ts";
 
 /** What the server held for a person the last time this device agreed with it. body is null for someone deleted. at: for the setup, the updatedAt agreed on. */
@@ -35,7 +35,7 @@ export function merge3(base: Contact, mine: Contact, theirs: Contact): Contact {
   out.phones = mergeList(base.phones, mine.phones, theirs.phones, (p) => p, mineNewer);
   // What was agreed before there were tags has none.
   out.tags = mergeList(base.tags ?? [], mine.tags, theirs.tags, (t) => t, mineNewer);
-  out.log = mergeList(base.log, mine.log, theirs.log, (e) => e.id, mineNewer);
+  out.log = keepTranscripts(mergeList(base.log, mine.log, theirs.log, (e) => e.id, mineNewer), base.log, mine.log, theirs.log);
   out.jobs = mergeList(base.jobs, mine.jobs, theirs.jobs, (j) => j.id, mineNewer);
   out.links = mergeList(base.links, mine.links, theirs.links, (l) => `${l.to} ${l.kind}`, mineNewer);
   return out;

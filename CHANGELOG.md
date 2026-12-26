@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-27
+
+### Added
+
+- Bring a WhatsApp chat onto a card. In the Android app, share it from WhatsApp's "Export chat"; in a browser, choose the file. Whis reads it and proposes roles, tags, details, notes and a follow-up.
+- Recordings can be written down, by a speech-to-text service that you choose for your server. Whis can then sort what was said.
+
+### Changed
+
+- The server's dashboard uses two columns on a computer.
+- Buttons, tags, badges and fields have soft shadows that show how high each one sits.
+
 ## [1.0.1] - 2026-12-24
 
 ### Fixed
@@ -24,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - An Android app that updates itself.
 - A self-hosted server with a dashboard that updates itself.
 
-[Unreleased]: https://github.com/9ytnub/whisdeck/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/9ytnub/whisdeck/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/9ytnub/whisdeck/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/9ytnub/whisdeck/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/9ytnub/whisdeck/releases/tag/v1.0.0
